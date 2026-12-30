@@ -3,14 +3,16 @@
 Birgus is a release tool, written in [Blood](https://blood-lang.org). It checks the titles of pull requests, keeps a
 release pull request up to date, and makes the tags and GitHub releases when that's merged.
 
-**It isn't ready to use.** There's no release yet, and it can't open pull requests or make tags. [docs/plan.md](docs/plan.md)
+**It isn't ready to use.** There's no release yet, and it can't make tags or releases. [docs/plan.md](docs/plan.md)
 has what it will do, and in which order it gets built.
 
-Two commands work already, in a repository with a [`birgus.toml`](docs/plan.md#configuration). Neither changes anything:
+These commands work already, in a repository with a [`birgus.toml`](docs/plan.md#configuration):
 
-- `birgus preview` prints the next versions, the entries for the changelogs and every line that would change.
+- `birgus preview` prints the next versions, the entries for the changelogs and every line that would change. It changes nothing.
 - `birgus check` checks `birgus.toml` and the versions in the files, and the title of a pull request if it's in
-  `BIRGUS_TITLE`.
+  `BIRGUS_TITLE`. It changes nothing either.
+- `birgus pr` opens, updates and closes the release pull requests on GitHub. It needs the [GitHub CLI](https://cli.github.com),
+  and only works for the newest commit of `main`.
 
 Birgus is named after the coconut crab, a hermit crab that starts in a borrowed shell and later leaves it.
 
@@ -50,6 +52,7 @@ You need the version of Blood that [workspace.blood](workspace.blood) names, `cl
 | `scripts/build` | Builds the program into `build/birgus` |
 | `scripts/check` | Runs every check, as CI does |
 | `scripts/replay` | Replays the old releases of Limulus and Pagurus, and compares them |
+| `scripts/simulate` | Runs `birgus pr` against a GitHub that the script plays itself, and tries what can go wrong |
 | `scripts/package` | Packs the program for a release, in `dist/` |
 
 [docs/releasing.md](docs/releasing.md) explains the releases.

@@ -1,0 +1,67 @@
+namespace release
+
+priv fn text_of(config: str, repository: Repository, package: u64) -> str fails { Problem } {
+    let read = read_config(config)?
+    let plan = make_plan(read, repository)?
+    for packages in pull_requests(read, plan) {
+        if packages.contains(package) { return pull_request_text(read, repository, plan, packages, "https://x", "2027-01-04")? }
+    }
+    ""
+}
+
+test "the text of a pull request for one version" {
+    let repository = history("feat: a\nNot a <title> @x\ndocs: b | b +.changes/b.md")
+    repository.notes = [note(".changes/b.md", "x")]
+    assert text_of("", repository, 0)? == "Merge this to release what's below. Birgus updates it after every push to `main`, and overwrites what others change in its branch. To add something to the changelog, use a note in `.changes`.
+
+## 0.1.0 (2027-01-04)
+
+### Features
+
+* a ([c1](https://x/commit/c1))
+
+### Titles that Birgus can't read
+
+These aren't in the changelog:
+
+* c2 Not a &lt;title> @&#8203;x
+
+### Notes that no changelog will have
+
+* .changes/b.md isn't under any entry, because \"docs: b\" isn't in a changelog. Start the note with a title such as `fix: accept long paths`
+
+<!-- birgus: release pull request -->
+"
+}
+
+test "the text for several packages" {
+    let config = "pull_requests = 'MODE'\n[packages.core]\npaths = ['core/**']\n[packages.cli]\npaths = ['cli/**']\ndepends = ['core']"
+    let repository = history("feat: a | core/a cli/a\nWhat | core/a cli/a")
+    let single = text_of(config.replace("MODE", "single"), repository, 0)?
+    assert single.contains("\n\n# core\n\n## 0.1.0 (") && single.contains("\n\n# cli\n\n## 0.1.0 (") && !single.contains("birgus: c2")
+    // Both packages have this title, and once is enough.
+    assert single.split("* c2 What").len() == 2
+    let cli = text_of(config.replace("MODE", "separate"), repository, 1)?
+    assert !cli.contains("# core") && cli.contains("**core has changes that aren't released yet.** If cli needs them, release core first.")
+}
+
+test "it knows its own pull requests" {
+    let text = text_of("", history("feat: a"), 0)?
+    assert is_own(text) && is_own(text.trim().replace("\n", "\r\n"))
+    assert !is_own("") && !is_own("${text}\nMine")
+    let long = text_of("", history(std.text.join(["feat: a long title that somebody wrote" for i in 0u64..2000u64], "\n")), 0)?
+    assert is_own(long) && long.len() < 61000 && long.contains("\n\nThe rest is in the files of this pull request.\n\n")
+}
+
+test "dates and hidden comments don't count as a difference" {
+    let old = "# Changelog\n\n## [0.2.0](https://x) (2027-01-04)\n<!-- birgus: c1 -->\n\n* a (b)\n\n## 0.1.0 (2027-01-01)\n"
+    assert says_the_same(old, old.replace("01-04", "02-05").replace("c1", "c22").replace("\n", "\r\n").trim())
+    for (from, to) in [("0.2.0]", "0.2.1]"), ("(b)", "(c)"), ("* a", "a"), ("//x", "//y"), ("# Changelog\n", "")] {
+        assert !says_the_same(old, old.replace(from, to))
+    }
+}
+
+test "a long text loses its end" {
+    assert shorten("one\ntwo", 7, "x") == "one\ntwo"
+    assert shorten("one\ntwo\nthree\nfour", 14, "More.") == "one\ntwo\n\nMore."
+}

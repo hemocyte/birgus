@@ -94,6 +94,8 @@ A misspelled key is an error.
 
 `birgus preview` reads the history of the commit that's checked out, and the files as they are in your folder. It stops if the copy of the repository doesn't have the whole history. It ends with status 1 for a problem in the repository, and 2 for a mistake in the command line.
 
+`birgus pr` reads the files of the commit that's checked out, and does nothing if `main` has a newer one. Otherwise an older run could bring back a release pull request that you merged a moment ago.
+
 ## Checking pull requests
 
 `birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
@@ -235,7 +237,9 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | Somebody edits the release branch | The next update overwrites it. Use a note instead |
 | Two pushes at the same time | The Birgus jobs wait for each other |
 
-Birgus makes the release commit through GitHub's API, in one step. It only updates the branch if a file would be different, not counting the date and the hidden comment. So a `docs` commit doesn't start another 15 minutes of Limulus CI, unless it changes a file that the release changes too.
+Birgus makes the release commit through GitHub's API, in one step. It only updates the branch if a file would be different, not counting the date and the hidden comment. So a `docs` commit doesn't start another 15 minutes of Limulus CI, unless it changes a file that the release changes too. The same goes for the title and the text of the pull request.
+
+Branches whose name starts with `birgus/release` belong to Birgus. The text of each release pull request ends with the hidden comment `<!-- birgus: release pull request -->`. Birgus only closes a pull request that has it, comes from such a branch, and isn't from a fork. It deletes the branch too.
 
 ## In a workflow
 
@@ -281,7 +285,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 - The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
 - Titles reach Birgus through environment variables, never as part of a shell command.
 - In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers. Code between backticks stays as it is. If it isn't clear what GitHub will see as code, Birgus escapes that too.
-- Birgus doesn't follow symbolic links or write outside the repository.
+- Birgus doesn't follow symbolic links. On the computer it runs on, it only writes the summary of the workflow run, and never a file of the repository.
 
 ## What changes in the other repositories
 

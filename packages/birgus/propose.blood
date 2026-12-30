@@ -1,0 +1,144 @@
+/// `birgus pr`: the release pull requests.
+namespace birgus
+
+/// A pull request as GitHub's API shows it.
+@derive(std.Json)
+priv struct HubPull {
+    number: u64
+    title: str
+    body: Option<str>
+    head: HubHead
+}
+
+@derive(std.Json)
+priv struct HubHead {
+    r#ref: str
+    repo: Option<HubRepository>
+}
+
+@derive(std.Json)
+priv struct HubRepository { full_name: str }
+
+/// Opens, updates and closes release pull requests, so that they match `main`.
+priv fn make_pulls(folder: str, mut lines: Vec<Line>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let loaded = load(folder, .Head)?
+    let repository = find_repository(loaded)?
+    // An older commit would bring back a release pull request that somebody merged since.
+    if is_tip(loaded, repository)? {
+        let done = try update_pulls(loaded, repository, mut lines)
+        let .Err(problem) = done else { return }
+        // For example because the branch is gone, after somebody merged its pull request a moment ago.
+        if is_tip(loaded, repository)? { fail release.Problem { text: problem.text.clone() } }
+    }
+    lines.push(Line { text: "There's a newer commit on main, so its own run updates the release pull requests." })
+}
+
+priv fn update_pulls(loaded: Loaded, repository: str, mut lines: Vec<Line>) needs { std.sys.Process } fails { release.Problem } {
+    let config = loaded.config
+    let plan = release.make_plan(config, loaded.repository)?
+    let open = [pull.clone() for pull in list<HubPull>("repos/${repository}/pulls?state=open&base=main&per_page=100")? if is_release_branch(pull, repository)]
+    let wanted: Vec<str> = []
+    for packages in release.pull_requests(config, plan) {
+        let branch = release.release_branch(config, packages[0])
+        wanted.push(branch.clone())
+        let title = release.pull_request_title(config, plan, packages)
+        let text = release.pull_request_text(config, loaded.repository, plan, packages, loaded.link, loaded.date)?
+        let changes = release.release_changes(config, loaded.repository, plan, packages, loaded.files, loaded.link, loaded.date)?
+        let is_new = update_branch(loaded, repository, branch, title, changes)?
+        let old: Option<HubPull> = .None
+        for pull in open {
+            if pull.head.r#ref == branch { old = .Some(pull.clone()) }
+        }
+        let fields = "\"title\":${quoted(title)},\"body\":${quoted(text)}"
+        if old is .Some(pull) {
+            let same = pull.title == title && release.says_the_same(pull.body ?? "", text)
+            // Another edit of the same text would only start CI again.
+            if !same { let _ = change("PATCH", "repos/${repository}/pulls/${pull.number}", "{${fields}}")? }
+            lines.push(Line { text: "${if same && !is_new { "Nothing changes in" } else { "Updated" }} #${pull.number}: ${title}" })
+        } else {
+            let answer = change("POST", "repos/${repository}/pulls", "{${fields},\"head\":${quoted(branch)},\"base\":\"main\"}")?
+            lines.push(Line { text: "Opened #${read_json<HubPull>(answer)?.number}: ${title}" })
+        }
+    }
+    for pull in open {
+        if wanted.contains(pull.head.r#ref) || !release.is_own(pull.body ?? "") { continue }
+        let _ = change("PATCH", "repos/${repository}/pulls/${pull.number}", "{\"state\":\"closed\"}")?
+        let _ = change("DELETE", "repos/${repository}/git/refs/heads/${pull.head.r#ref}", "")?
+        lines.push(Line { text: "Closed #${pull.number}, because there's nothing to release with it: ${pull.title}" })
+    }
+    for outlook in plan {
+        let name = config.packages[outlook.package].name
+        if !outlook.waits_for.is_empty() {
+            lines.push(Line { text: "${name} waits, because it can only leave its prerelease after ${outlook.waits_for} did." })
+        }
+        if outlook.release.is_some() { continue }
+        for title in outlook.unread {
+            lines.push(Line { kind: .Warning, text: "Birgus can't read the title \"${title.subject}\" (${short(title.commit)}), so it isn't in a changelog." })
+        }
+    }
+    if lines.is_empty() { lines.push(Line { text: "Nothing to release." }) }
+}
+
+/// Whether a pull request comes from a release branch. The branch of a fork can have any name.
+priv fn is_release_branch(pull: HubPull, repository: str) -> bool {
+    let .Some(HubRepository { full_name }) = pull.head.repo else { return false }
+    std.text.eq_ignore_ascii_case(full_name, repository) && pull.head.r#ref.starts_with(release.RELEASE_BRANCH)
+}
+
+/// Puts the changes in one commit on top of `main`, and points the branch to it. Leaves a branch that has the same
+/// changes already, and says whether it did something.
+priv fn update_branch(loaded: Loaded, repository: str, branch: str, title: str, changes: [release.Change]) -> bool needs { std.sys.Process } fails { release.Problem } {
+    let root = loaded.root
+    let old = look_up<HubRef>("repos/${repository}/git/ref/heads/${branch}")?
+    if old is .Some(found) && has_changes(root, found.object.sha, changes)? { return false }
+    let entries: Vec<str> = []
+    for one in changes {
+        let mode = find_blob(root, "HEAD", one.path)?.0
+        let what = if one.after is .Some(text) { "\"content\":${quoted(text)}" } else { "\"sha\":null" }
+        entries.push("{\"path\":${quoted(one.path)},\"mode\":\"${if mode.is_empty() { "100644" } else { mode }}\",\"type\":\"blob\",${what}}")
+    }
+    let base = git(root, ["rev-parse", "HEAD^{tree}"])?.trim().clone()
+    let tree = read_json<HubObject>(change("POST", "repos/${repository}/git/trees", "{\"base_tree\":\"${base}\",\"tree\":[${std.text.join(entries, ",")}]}")?)?
+    let head = git(root, ["rev-parse", "HEAD"])?.trim().clone()
+    // GitHub only signs a commit without an author or a date of our own.
+    let commit = read_json<HubObject>(change("POST", "repos/${repository}/git/commits", "{\"message\":${quoted(title)},\"tree\":\"${tree.sha}\",\"parents\":[\"${head}\"]}")?)?
+    if old.is_some() {
+        let _ = change("PATCH", "repos/${repository}/git/refs/heads/${branch}", "{\"sha\":\"${commit.sha}\",\"force\":true}")?
+    } else {
+        let _ = change("POST", "repos/${repository}/git/refs", "{\"ref\":${quoted("refs/heads/${branch}")},\"sha\":\"${commit.sha}\"}")?
+    }
+    true
+}
+
+/// The mode and hash of a file in a commit, both empty if it isn't there.
+priv fn find_blob(root: str, commit: str, path: str) -> (str, str) needs { std.sys.Process } fails { release.Problem } {
+    let parts = git(root, ["ls-tree", "-z", "--full-tree", commit.clone(), "--", path.clone()])?.split("\t")[0].split(" ")
+    if parts.len() < 3 { ("", "") } else { (parts[0].clone(), parts[2].clone()) }
+}
+
+/// Whether a branch makes exactly these changes, and `main` still has the same files under them. Dates and hidden
+/// comments don't count, so that a commit without a line in the changelog doesn't start CI again.
+priv fn has_changes(root: str, branch: str, changes: [release.Change]) -> bool needs { std.sys.Process } fails { release.Problem } {
+    // Somebody can push to the branch after the checkout.
+    if (try git(root, ["cat-file", "-e", "${branch}^{commit}"])).is_err() { return false }
+    let base = git(root, ["merge-base", "HEAD", branch.clone()])?.trim().clone()
+    let parts = git(root, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, branch.clone()])?.split("\0")
+    // A status such as `:100644 100644 <hash> <hash> M`, then its path, and nothing after the last one.
+    if parts.len() != 2 * changes.len() + 1 { return false }
+    for i in 0..changes.len() {
+        let status = parts[2 * i].split(" ")
+        let path = parts[2 * i + 1]
+        let found = false
+        for one in changes {
+            if one.path != path { continue }
+            let (mode, blob) = find_blob(root, "HEAD", path)?
+            let untouched = if blob.is_empty() { status[4] == "A" } else { status[2] == blob }
+            let wanted_mode = if one.after.is_none() { "000000" } else if mode.is_empty() { "100644" } else { mode }
+            let now = read_old(root, branch, path)?
+            let same = if one.after is .Some(after) { now is .Some(text) && release.says_the_same(text, after) } else { now.is_none() }
+            found = untouched && same && status[1] == wanted_mode
+        }
+        if !found { return false }
+    }
+    true
+}

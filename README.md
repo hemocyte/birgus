@@ -3,7 +3,7 @@
 Birgus is a release tool, written in [Blood](https://blood-lang.org). It checks the titles of pull requests, keeps a
 release pull request up to date, and makes the tags and GitHub releases when that's merged.
 
-**It isn't ready to use.** There's no release yet, and no action for workflows. [docs/plan.md](docs/plan.md)
+**It isn't ready to use.** There's no release yet. [docs/plan.md](docs/plan.md)
 has what it will do, and in which order it gets built.
 
 These commands work already, in a repository with a [`birgus.toml`](docs/plan.md#configuration):
@@ -14,7 +14,8 @@ These commands work already, in a repository with a [`birgus.toml`](docs/plan.md
 - `birgus release` makes the missing tags and releases on GitHub, for a commit of `main`.
 - `birgus pr` opens, updates and closes the release pull requests, for the newest commit of `main`.
 
-The last two need the [GitHub CLI](https://cli.github.com).
+The last two need the [GitHub CLI](https://cli.github.com). In a workflow, the [action](action.yml) runs these commands, and
+the [plan](docs/plan.md#in-a-workflow) shows how. Until there's a release, it needs a Birgus that you built yourself.
 
 Birgus is named after the coconut crab, a hermit crab that starts in a borrowed shell and later leaves it.
 

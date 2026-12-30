@@ -267,15 +267,17 @@ release:
   outputs:
     tag: ${{ steps.birgus.outputs.tag }}
   steps:
-    # The App's token and the checkout come first.
+    # The App's token comes first.
+    - uses: actions/checkout@<commit>
+      with: { ref: main, fetch-depth: 0, persist-credentials: false }
     - uses: hemocyte/birgus@<commit> # v0.1.0
       id: birgus
       with: { command: release, token: "${{ steps.app.outputs.token }}" }
 ```
 
-Without `queue: max`, GitHub cancels a waiting job when another one arrives. Today the whole workflow waits, so a release that's stuck on a Mac also stops the updates of the release pull request. Here only the Birgus job waits.
+`ref: main` gets the newest `main`, also when the job had to wait for another one. Without `queue: max`, GitHub cancels a waiting job when another one arrives. Today the whole workflow waits, so a release that's stuck on a Mac also stops the updates of the release pull request. Here only the Birgus job waits.
 
-In the action, `release` also runs `pr` afterwards. The outputs are:
+In the action, `release` also runs `pr` afterwards. With `program`, the action runs a Birgus that you built yourself, instead of a release. Build it in another job, without the App's token. The outputs are:
 
 - `tag`, for a repository with one version. The build jobs can use it as they do now.
 - `releases`, a JSON list with the package, version, tag, `prerelease` and `latest`, for a job matrix.
@@ -288,7 +290,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 
 - The job with the App's token runs only Birgus, never code from the repository.
 - Birgus uses `gh` and `git` for everything on the network. Blood's own TLS isn't audited yet.
-- The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
+- The action downloads a finished program. It checks that the tag of the release is on the commit you pinned, and that our release workflow built the program on `main`.
 - Titles reach Birgus through environment variables, never as part of a shell command.
 - In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers. Code between backticks stays as it is. If it isn't clear what GitHub will see as code, Birgus escapes that too.
 - Birgus doesn't follow symbolic links. On the computer it runs on, it only writes the summary and the outputs of the workflow run, and the tags that it made. It never writes a file of the repository.

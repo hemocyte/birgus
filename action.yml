@@ -1,0 +1,64 @@
+name: Birgus
+description: Checks pull requests, or makes tags, releases and release pull requests from birgus.toml.
+inputs:
+  command:
+    description: "`check` for a pull request, or `release` for a push to `main`. `release` also updates the release pull requests."
+    required: true
+  token:
+    description: "The token of a GitHub App that can write contents and pull requests. Only `release` needs it."
+    default: ''
+  program:
+    description: "The path of a Birgus that you built yourself. Without it, the action downloads the release that it belongs to."
+    default: ''
+outputs:
+  tag:
+    description: "The tag of the release that this run made, for a repository with one version. Empty if there's none."
+    value: ${{ steps.release.outputs.tag }}
+  releases:
+    description: "The releases that this run made, as a JSON list with `package`, `version`, `tag`, `prerelease` and `latest`."
+    value: ${{ steps.release.outputs.releases }}
+runs:
+  using: composite
+  steps:
+    - name: Get Birgus
+      id: program
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        PROGRAM: ${{ inputs.program }}
+        COMMIT: ${{ github.action_ref }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        case "$COMMAND" in
+          check | release) ;;
+          *) echo "::error::command has to be check or release"; exit 1 ;;
+        esac
+        if [ -z "$PROGRAM" ]; then
+          version=$(sed -n 's/^priv const VERSION: str = "\([^"]*\)".*/\1/p' "$GITHUB_ACTION_PATH/packages/birgus/main.blood")
+          "$GITHUB_ACTION_PATH/scripts/download" hemocyte/birgus "$version" "$COMMIT" "$RUNNER_TEMP/birgus"
+          PROGRAM=$RUNNER_TEMP/birgus/birgus
+        fi
+        echo "path=$(realpath "$PROGRAM")" >> "$GITHUB_OUTPUT"
+    - name: Check the pull request
+      if: inputs.command == 'check'
+      shell: bash
+      env:
+        PROGRAM: ${{ steps.program.outputs.path }}
+        BIRGUS_TITLE: ${{ github.event.pull_request.title }}
+        BIRGUS_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      run: '"$PROGRAM" check'
+    - name: Make the missing tags and releases
+      id: release
+      if: inputs.command == 'release'
+      shell: bash
+      env:
+        PROGRAM: ${{ steps.program.outputs.path }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$PROGRAM" release'
+    - name: Update the release pull requests
+      if: inputs.command == 'release'
+      shell: bash
+      env:
+        PROGRAM: ${{ steps.program.outputs.path }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$PROGRAM" pr'

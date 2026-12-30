@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the GitHub workflows with actionlint and zizmor, and the shell scripts of this repository
+# Checks the GitHub workflows and the action with actionlint and zizmor, and the shell scripts of this repository
 # with ShellCheck, which actionlint also gives the scripts in the workflows.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -18,6 +18,6 @@ cp -R .github "$work"
 sed -i 's#uses: \$/#uses: ./#' "$work"/.github/workflows/*.yml
 (cd "$work" && "$root/.tools/bin/actionlint" -shellcheck "$root/.tools/bin/shellcheck" \
   -ignore 'unexpected key "queue" for "concurrency" section')
-.tools/bin/zizmor --quiet --offline --persona pedantic .github
+.tools/bin/zizmor --quiet --offline --persona pedantic .github action.yml
 grep --recursive --files-with-matches --null '^#!/usr/bin/env bash' scripts | xargs -0 .tools/bin/shellcheck
-echo "the workflows and scripts are fine"
+echo "the workflows, the action and the scripts are fine"

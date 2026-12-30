@@ -1,0 +1,140 @@
+namespace release
+
+priv const LIMULUS: str = r#"
+draft = true
+
+[[files]]
+path = "packages/*/package.blood"
+text = 'version: "{version}"'
+
+[[files]]
+path = "README.md"
+text = ["version={version}", "--tag v{version}", 'tag: "v{version}"']
+stable = true   # only stable releases change this file
+"#
+
+priv const SEVERAL: str = r#"
+draft = true
+pull_requests = "separate"
+
+[packages.core]
+paths = ["packages/core/**"]
+
+[packages.cli]
+paths = ["packages/cli/**", "scripts/install"]
+depends = ["core"]
+prerelease = "beta"
+latest = true
+next = "1.0.0"
+
+[[packages.cli.files]]
+path = "packages/cli/package.blood"
+text = 'version: "{version}"'
+"#
+
+/// What Birgus says about a file with a mistake.
+priv fn mistake(text: str) -> str {
+    try { read_config(text)?; "" } catch { problem => problem.text.clone() }
+}
+
+test "one version needs no names" {
+    let config = read_config(LIMULUS)?
+    assert config.draft && !config.named && !config.separate
+    assert config.packages.len() == 1
+    let unit = config.packages[0]
+    assert unit.name == "" && unit.paths == ["**"] && unit.changelog == "CHANGELOG.md" && unit.tag == "v{version}"
+    assert unit.files.len() == 2
+    assert unit.files[0].texts == ["version: \"{version}\""] && !unit.files[0].stable
+    assert unit.files[1].texts.len() == 3 && unit.files[1].stable
+}
+
+test "an empty file is one version with the defaults" {
+    let config = read_config("")?
+    assert config.packages.len() == 1 && !config.draft
+}
+
+test "several packages" {
+    let config = read_config(SEVERAL)?
+    assert config.draft && config.named && config.separate
+    assert [unit.name.clone() for unit in config.packages] == ["core", "cli"]
+    let cli = config.packages[1]
+    assert cli.changelog == "packages/cli/CHANGELOG.md" && cli.tag == "cli-v{version}" && cli.stage == "beta" && cli.latest
+    assert cli.next == .Some(Version { major: 1, minor: 0, patch: 0 })
+    assert cli.files[0].path == "packages/cli/package.blood"
+    assert !read_config(SEVERAL.replace("\"separate\"", "\"single\""))?.separate
+    assert !read_config(SEVERAL.replace("pull_requests = \"separate\"", ""))?.separate
+}
+
+test "packages come after those they depend on" {
+    let config = read_config("[packages.a]\npaths = ['a']\ndepends = ['c']\n[packages.b]\npaths = ['b/x']\n[packages.c]\npaths = ['c/x']\ndepends = ['b']")?
+    assert order(config)? == [1, 2, 0]
+}
+
+test "tags and versions" {
+    let config = read_config(SEVERAL)?
+    let cli = config.packages[1]
+    assert cli.tag_of(Version { major: 1, minor: 0, patch: 0, pre: "beta.1" }) == "cli-v1.0.0-beta.1"
+    assert cli.version_of("cli-v1.2.3") == .Some(Version { major: 1, minor: 2, patch: 3 })
+    for tag in ["core-v1.2.3", "v1.2.3", "cli-v1.2", "cli-v", "cli", "cli-v1.2.3x", ""] { assert cli.version_of(tag) is .None }
+}
+
+test "the key of next" {
+    assert Unit { name: "" }.next_key() == "next"
+    assert Unit { name: "cli" }.next_key() == "packages.cli.next"
+    assert Unit { name: "a.b" }.next_key() == "packages.\"a.b\".next"
+}
+
+test "it names the mistake" {
+    let one = "[packages.a]\npaths = ['a/x']\n"
+    let two = "[packages.a]\npaths = ['a/x']\n[packages.b]\npaths = ['b/x']\n"
+    for (text, part) in [
+        ("draft = ", "birgus.toml, line 1: "),
+        ("drafts = true", "no key `drafts`"),
+        ("draft = 'yes'", "`draft` has to be true or false"),
+        ("pull_requests = 'single'", "only means something with several packages"),
+        ("latest = true", "only means something with several packages"),
+        ("depends = ['a']", "only means something with several packages"),
+        ("[[files]]\npath = 'a'\ntext = 'b'", "with {version} in it once"),
+        ("[[files]]\npath = 'a'\ntext = '{version} {version}'", "with {version} in it once"),
+        ("[[files]]\npath = '../a'\ntext = '{version}'", "`files.path` has to be a path inside"),
+        ("[[files]]\ntext = '{version}'", "`files.path` has to be a path inside"),
+        ("[[files]]\npath = 'a'", "`files.text` has to be"),
+        ("[[files]]\npath = 'a'\ntexts = '{version}'", "no key `files.texts`"),
+        ("[files]\npath = 'a'", "`files` has to be tables"),
+        ("prerelease = 'beta.1'", "without a number"),
+        ("prerelease = ''", "more than an empty text"),
+        ("next = '1.0'", "a version such as"),
+        ("next = '1.0.0-beta.1'", "a version without a stage"),
+        ("since = 'v1'", "the hash of a commit"),
+        ("changelog = '/CHANGELOG.md'", "the path of one file"),
+        ("changelog = '*.md'", "the path of one file"),
+        ("tag = 'v'", "`tag` has to be a tag with {version}"),
+        ("tag = '{name}-{version}'", "`tag` has to be a tag with {version}"),
+        ("tag = 'a b{version}'", "`tag` has to be a tag with {version}"),
+        ("tag = 'é{version}'", "`tag` has to be a tag with {version}"),
+        ("paths = ['a/**b']", "`paths` has to be paths inside the repository, not `a/**b`"),
+        ("packages = 1", "`packages` has to be a table"),
+        ("[packages]", "`packages` has to be a table"),
+        ("[packages.a]\n", "`packages.a.paths` has to be the files"),
+        ("[packages.a]\npaths = ['!a']", "`packages.a.paths` has to be the files"),
+        ("[packages.'a b']\npaths = ['a']", "can't be called `a b`"),
+        ("[packages.'../a']\npaths = ['a']", "can't be called `../a`"),
+        ("[packages.a]\ndraft = true", "goes above the packages"),
+        ("[packages.a]\nlatest = 1", "`packages.a.latest` has to be true or false"),
+        ("[packages.a]\npath = ['a']", "no key `packages.a.path`"),
+        ("changelog = 'a'\n${one}", "no key `changelog` above the packages"),
+        ("pull_requests = 'one'\n${one}", "\"single\" or \"separate\""),
+        ("[packages.a]\npaths = ['a']\n[packages.b]\npaths = ['b']", "the same changelog, CHANGELOG.md"),
+        (two.replace("['b/x']", "['b/x']\ntag = 'a-v{version}'"), "a and b have the same tag"),
+        ("${two}latest = true\n[packages.c]\npaths = ['c/x']\nlatest = true", "not both b and c"),
+        ("${two}depends = ['c']", "b depends on c, which isn't a package"),
+        ("${two}depends = ['b']", "in a circle: b"),
+        (two.replace("['a/x']", "['a/x']\ndepends = ['b']").replace("['b/x']", "['b/x']\ndepends = ['a']"), "in a circle: a, b"),
+        (two.replace("['a/x']", "['a/x']\nprerelease = 'rc'").replace("['b/x']", "['b/x']\ndepends = ['a']"),
+            "b is stable, so it can't depend on a"),
+    ] {
+        let said = mistake(text)
+        if !said.contains(part) { dbg((text.clone(), said.clone())) }
+        assert said.contains(part)
+    }
+}

@@ -1,0 +1,149 @@
+/// Versions such as 1.2.3 and 1.3.0-beta.1.
+namespace release
+
+/// A semantic version, without build metadata. `pre` is what follows the dash, and empty for a stable version.
+@derive(Eq)
+pub struct Version {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub pre: str = ""
+}
+
+impl Show for Version {
+    fn show(v: Version, mut out: str) {
+        out.push("${v.major}.${v.minor}.${v.patch}")
+        if !v.is_stable() { out.push("-${v.pre}") }
+    }
+}
+
+/// How far a change moves the version.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Stay
+    Patch
+    Minor
+    Major
+}
+
+priv fn rank(step: Step) -> u64 {
+    match step {
+        .Stay => 0
+        .Patch => 1
+        .Minor => 2
+        .Major => 3
+    }
+}
+
+pub fn Step.larger(a: Step, b: Step) -> Step { if rank(a) < rank(b) { b } else { a } }
+
+pub fn Version.is_stable(v: Version) -> bool { v.pre.is_empty() }
+
+/// The same version without a stage.
+pub fn Version.stable(v: Version) -> Version { Version { major: v.major, minor: v.minor, patch: v.patch } }
+
+/// The next stable version. Below 1.0, a breaking change only moves the second number.
+pub fn Version.after(v: Version, step: Step) -> Version {
+    match step {
+        .Stay => v.stable()
+        .Patch => Version { major: v.major, minor: v.minor, patch: v.patch + 1 }
+        .Major if v.major > 0 => Version { major: v.major + 1, minor: 0, patch: 0 }
+        .Minor | .Major => Version { major: v.major, minor: v.minor + 1, patch: 0 }
+    }
+}
+
+/// The stage and number of a prerelease, such as `beta` and 2. Another tool may have made one without a number.
+pub fn Version.stage(v: Version) -> (str, u64) {
+    let parts = v.pre.split(".")
+    if parts.len() != 2 { return (v.pre.clone(), 0) }
+    let number = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => return (v.pre.clone(), 0) }
+    (parts[0].clone(), number)
+}
+
+pub fn Version.is_higher(a: Version, b: Version) -> bool {
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    if a.patch != b.patch { return a.patch > b.patch }
+    if a.is_stable() || b.is_stable() { return a.is_stable() && !b.is_stable() }
+    let left = a.pre.split(".")
+    let right = b.pre.split(".")
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] == right[i] { continue }
+        let left_counts = is_number(left[i])
+        let right_counts = is_number(right[i])
+        // Numbers come before words, and a longer number is a larger one, because none starts with a zero.
+        if left_counts != right_counts { return right_counts }
+        if left_counts && left[i].len() != right[i].len() { return left[i].len() > right[i].len() }
+        return std.bytes.cmp(left[i], right[i]) is .Greater
+    }
+    left.len() > right.len()
+}
+
+/// A version inside a text, and where it ends. `core_end` is where it ends without its stage.
+pub struct Found {
+    pub version: Version
+    pub end: u64
+    pub core_end: u64
+}
+
+/// Reads the longest version that starts at `at`.
+pub fn find_version(text: str, at: u64) -> Option<Found> {
+    let numbers: Vec<u64> = []
+    let end = at
+    for i in 0..3 {
+        if i > 0 {
+            if end >= text.len() || text.byte(end) != '.' { return .None }
+            end = end + 1
+        }
+        let start = end
+        while end < text.len() && is_digit(text.byte(end)) { end = end + 1 }
+        if !is_number(text[start..end]) { return .None }
+        numbers.push(std.num.parse_u64(text[start..end]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None })
+    }
+    let core_end = end
+    let pre_end = end
+    let at_part = end
+    while at_part < text.len() && text.byte(at_part) == (if at_part == core_end { '-' } else { '.' }) {
+        let start = at_part + 1
+        let stop = start
+        while stop < text.len() && is_part(text.byte(stop)) { stop = stop + 1 }
+        let part = text[start..stop]
+        let is_digits = !part.is_empty() && all_digits(part)
+        if part.is_empty() || is_digits && !is_number(part) { break }
+        pre_end = stop
+        at_part = stop
+    }
+    let pre = if pre_end > core_end { text[core_end + 1..pre_end].clone() } else { "" }
+    .Some(Found { version: Version { major: numbers[0], minor: numbers[1], patch: numbers[2], pre }, end: pre_end, core_end })
+}
+
+/// Reads a text that is exactly one version.
+pub fn read_version(text: str) -> Option<Version> {
+    let .Some(found) = find_version(text, 0) else { return .None }
+    if found.end != text.len() { return .None }
+    .Some(found.version.clone())
+}
+
+/// Whether a version that ends at `end` goes on, as 0.1.3 does in 0.1.30, 0.1.3-beta.1 and 0.1.3+linux.
+pub fn goes_on(text: str, end: u64) -> bool {
+    if end >= text.len() { return false }
+    let next = text.byte(end)
+    if std.text.is_ascii_alnum(next) { return true }
+    (next == '.' || next == '-' || next == '+') && end + 1 < text.len() && std.text.is_ascii_alnum(text.byte(end + 1))
+}
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn is_part(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '-' }
+
+priv fn all_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        if !is_digit(text.byte(i)) { return false }
+    }
+    true
+}
+
+/// Digits without a zero in front.
+priv fn is_number(text: str) -> bool {
+    !text.is_empty() && all_digits(text) && (text.len() == 1 || text.byte(0) != '0')
+}

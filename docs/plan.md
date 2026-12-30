@@ -77,6 +77,10 @@ text = 'version: "{version}"'
 
 `text` is plain text, not a regular expression. Birgus replaces only the exact old version inside a match, and stops if a file has no match. The whole version has to match, so 0.1.3 isn't found in 0.1.30 or 0.1.3-beta.1. For a file with `stable = true`, the old version is the last stable one. The sentence about "Limulus 0.1.0" in the Limulus README stays as it is. The text may span lines, which also covers `Cargo.lock` and `uv.lock`.
 
+In `paths` and `path`, `*` and `?` stay inside one name, and `**` stands for any number of folders. So a folder is `packages/cli/**`, not `packages/cli`. A pattern with `!` wins over the others, wherever it is in the list.
+
+`draft` and `pull_requests` are for the whole repository, so with several packages they go above them. Each `text` has `{version}` in it once. `next` has no stage, because that comes from `prerelease`. `since` includes the commit it names. Two packages can't share a tag or a changelog.
+
 A misspelled key is an error.
 
 ## Commands
@@ -90,7 +94,7 @@ A misspelled key is an error.
 
 ## Checking pull requests
 
-`birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer.
+`birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
 
 It also fails when:
 

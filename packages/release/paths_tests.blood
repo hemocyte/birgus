@@ -1,0 +1,36 @@
+namespace release
+
+test "patterns that match" {
+    for (pattern, path) in [("a/b.c", "a/b.c"), ("packages/*/package.blood", "packages/cli/package.blood"), ("packages/**", "packages/a/b/c"),
+        ("**/b", "b"), ("**/b", "a/a/b"), ("a/**/b", "a/b"), ("a/**/b/**/c", "a/x/b/y/b/z/c"), ("**", "a/b"), ("*.b*d", "x.blood"),
+        ("a?c", "aéc"), ("a*", "a"), ("app/[id]/x", "app/[id]/x")] {
+        assert matches(pattern, path)
+    }
+}
+
+test "patterns that don't match" {
+    for (pattern, path) in [("a/b", "a/b/c"), ("packages/*/package.blood", "packages/a/b/package.blood"), ("packages/**", "package"),
+        ("*", "a/b"), ("a?c", "ac"), ("a/**/b", "a/c"), ("app/[id]", "app/i"), ("A", "a")] {
+        assert !matches(pattern, path)
+    }
+}
+
+test "an exclamation mark excludes, wherever it is" {
+    assert any_matches(["packages/cli/**", "scripts/install"], "scripts/install")
+    assert !any_matches(["!packages/cli/docs/**", "packages/cli/**"], "packages/cli/docs/a.md")
+    assert !any_matches(["packages/cli/**", "!packages/cli/docs/**"], "packages/cli/docs/a.md")
+    assert !any_matches([], "a")
+}
+
+test "paths have to stay in the repository" {
+    for path in ["a", "a/**/b*", ".github/x", "a..b"] { assert is_inside(path) }
+    for path in ["", "/etc", "../a", "a/../b", "./a", "a//b", "a/", "a**/b", "a\\b"] { assert !is_inside(path) }
+}
+
+test "the folder of a pattern" {
+    assert folder_of("packages/core/**") == "packages/core"
+    assert folder_of("packages/*/x") == "packages"
+    assert folder_of("scripts/install") == "scripts"
+    assert folder_of("**") == ""
+    assert folder_of("a") == ""
+}

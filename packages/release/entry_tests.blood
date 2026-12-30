@@ -1,0 +1,106 @@
+namespace release
+
+priv const LINK: str = "https://github.com/hemocyte/limulus"
+
+priv fn entry(config: str, repository: Repository, link: str) -> str fails { Problem } {
+    let read = read_config(config)?
+    let plan = make_plan(read, repository)?
+    let out: Vec<str> = []
+    for outlook in plan {
+        if outlook.release is .Some(release) { out.push(write_entry(read.packages[outlook.package], release, link, "2027-01-04")) }
+    }
+    std.text.join(out, "---\n")
+}
+
+test "an entry with everything" {
+    let repository = history("
+        chore: a
+        tag v0.1.3
+        fix: say <what> @failed (#14)
+        feat(cli): check scripts in a folder (#15) | a +.changes/folders.md
+        feat: another
+        perf: read once
+        refactor!: drop `<old>` (#16)
+    ")
+    repository.commits[2].hash = "1a2b3c4d5e"
+    repository.notes = [note(".changes/folders.md", "Give a folder.\n\n```\nlimulus <folder>\n\n@x\n```\n")]
+    assert entry("", repository, LINK)? == "## [0.2.0](https://github.com/hemocyte/limulus/compare/v0.1.3...v0.2.0) (2027-01-04)
+<!-- birgus: c6 -->
+
+### ⚠ BREAKING CHANGES
+
+* drop `<old>` ([#16](https://github.com/hemocyte/limulus/issues/16)) ([c6](https://github.com/hemocyte/limulus/commit/c6))
+
+### Features
+
+* **cli:** check scripts in a folder ([#15](https://github.com/hemocyte/limulus/issues/15)) ([1a2b3c4](https://github.com/hemocyte/limulus/commit/1a2b3c4d5e))
+
+  Give a folder.
+
+  ```
+  limulus <folder>
+
+  @x
+  ```
+
+* another ([c4](https://github.com/hemocyte/limulus/commit/c4))
+
+### Bug Fixes
+
+* say &lt;what> @&#8203;failed ([#14](https://github.com/hemocyte/limulus/issues/14)) ([c2](https://github.com/hemocyte/limulus/commit/c2))
+
+### Performance Improvements
+
+* read once ([c5](https://github.com/hemocyte/limulus/commit/c5))
+"
+}
+
+test "an entry without links" {
+    assert entry("", history("feat: a (#1)"), "")? == "## 0.1.0 (2027-01-04)\n<!-- birgus: c1 -->\n\n### Features\n\n* a (#1) (c1)\n"
+    assert entry("", history("feat: a"), LINK)?.starts_with("## 0.1.0 (2027-01-04)\n")
+}
+
+test "an entry for a dependency" {
+    let out = entry(TWO, history("${RELEASED}fix: b | core/b"), "")?
+    assert out.ends_with("---\n## 1.0.1 (2027-01-04)\n<!-- birgus: c2 -->\n\n### Dependencies\n\n* Update core to 1.0.1\n")
+}
+
+test "an entry without changes" {
+    assert entry("next = '1.0.0'", history("docs: a"), "")?.ends_with("-->\n\nFirst release.\n")
+    assert entry("next = '1.0.0'", history("feat: a\ntag v0.1.0"), "")?.ends_with("-->\n\nNo changes since 0.1.0.\n")
+    let stages = history("feat: a\ntag v0.1.0-beta.1\nchore: b")
+    assert entry("prerelease = 'rc'", stages, "")?.ends_with("-->\n\nNo changes since 0.1.0-beta.1.\n")
+}
+
+test "a stable entry is compared with the last stable one" {
+    let repository = history("feat: a\ntag v1.0.0\nfix: b\ntag v1.0.1-beta.1\nfix: c")
+    assert entry("", repository, LINK)?.starts_with("## [1.0.1](${LINK}/compare/v1.0.0...v1.0.1) ")
+    assert entry("prerelease = 'beta'", repository, LINK)?.starts_with("## [1.0.1-beta.2](${LINK}/compare/v1.0.1-beta.1...v1.0.1-beta.2) ")
+}
+
+test "where an entry goes in a changelog" {
+    assert add_entry("", "## 0.1.0\n") == "# Changelog\n\n## 0.1.0\n"
+    assert add_entry("# What's new\n\n", "## 0.1.0\n") == "# What's new\n\n## 0.1.0\n"
+    let old = "# Changelog\n\nAbout it.\n\n## [0.1.0](https://x) (2026-12-26)\n\n* a\n"
+    assert add_entry(old, "## 0.2.0\n\n* b\n") == "# Changelog\n\nAbout it.\n\n## 0.2.0\n\n* b\n\n## [0.1.0](https://x) (2026-12-26)\n\n* a\n"
+    assert add_entry("# C\r\n\r\n## 0.1.0\r\n", "## 0.2.0\n") == "# C\r\n\r\n## 0.2.0\r\n\r\n## 0.1.0\r\n"
+}
+
+test "Birgus can read its own entry" {
+    let changelog = add_entry("## 0.0.1\n", entry("", history("feat: a"), LINK)?)
+    let headings = read_headings(changelog)
+    assert [std.text.show(heading.version) for heading in headings] == ["0.1.0", "0.0.1"]
+    assert headings[0].read == "c1"
+}
+
+test "a note can't look like a release" {
+    let repository = history("feat: a | a +.changes/a.md")
+    repository.notes = [note(".changes/a.md", "## 9.9.9\n<!-- birgus: c0 -->\n")]
+    assert read_headings(entry("", repository, "")?).len() == 1
+}
+
+test "one empty line between a note and the next section" {
+    let repository = history("feat: a | a +.changes/a.md\nfix: b")
+    repository.notes = [note(".changes/a.md", "More.")]
+    assert entry("", repository, "")?.ends_with("* a (c1)\n\n  More.\n\n### Bug Fixes\n\n* b (c2)\n")
+}

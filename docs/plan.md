@@ -75,7 +75,7 @@ text = 'version: "{version}"'
 | `next` | Force the next version once, such as `"1.0.0"`. The release pull request removes the line | none |
 | `since` | The commit to start from, for a repository without a tag | the first commit |
 
-`text` is plain text, not a regular expression. Birgus replaces only the exact old version inside a match, and stops if a file has no match. The whole version has to match, so 0.1.3 isn't found in 0.1.30 or 0.1.3-beta.1. For a file with `stable = true`, the old version is the last stable one. The sentence about "Limulus 0.1.0" in the Limulus README stays as it is. The text may span lines, which also covers `Cargo.lock` and `uv.lock`.
+`text` is plain text, not a regular expression. Birgus replaces only the exact old version inside a match, and stops if a file has no match. The whole version has to match, so 0.1.3 isn't found in 0.1.30 or 0.1.3-beta.1. For a file with `stable = true`, the old version is the last stable one. The sentence about "Limulus 0.1.0" in the Limulus README stays as it is. The text may span lines, which also covers `Cargo.lock` and `uv.lock`. Every file that a `path` matches needs every `text` in the list. A `path` that matches no file is an error too.
 
 In `paths` and `path`, `*` and `?` stay inside one name, and `**` stands for any number of folders. So a folder is `packages/cli/**`, not `packages/cli`. A pattern with `!` wins over the others, wherever it is in the list.
 
@@ -160,15 +160,18 @@ Starting from 1.2.3:
 
 ```markdown
 ## [0.2.0](https://github.com/hemocyte/limulus/compare/v0.1.3...v0.2.0) (2027-01-04)
+<!-- birgus: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d -->
 
 ### Features
 
-* check scripts in a folder ([#15](https://github.com/hemocyte/limulus/issues/15)) ([1a2b3c4](https://github.com/hemocyte/limulus/commit/1a2b3c4))
+* **cli:** check scripts in a folder ([#15](https://github.com/hemocyte/limulus/issues/15)) ([1a2b3c4](https://github.com/hemocyte/limulus/commit/1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d))
 
   Give a folder instead of a file, and Limulus checks every script in it.
 ```
 
-The order is breaking changes, features, fixes, performance. Old release-please entries stay as they are, and Birgus can read their headings.
+The order is breaking changes, features, fixes, performance, and then the new versions of dependencies. Within a section, the oldest comes first. A breaking change is only listed under breaking changes. The first release has no link to compare with. A release without changes says so, such as "No changes since 1.3.0-beta.2."
+
+Old release-please entries stay as they are, and Birgus can read their headings.
 
 A note is a file such as `.changes/folders.md`. Its text goes under the entry of the pull request that added it. Notes are files because our squash commits leave out the pull request's description.
 
@@ -267,7 +270,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 - Birgus uses `gh` and `git` for everything on the network. Blood's own TLS isn't audited yet.
 - The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
 - Titles reach Birgus through environment variables, never as part of a shell command.
-- In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers.
+- In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers. Code between backticks stays as it is. If it isn't clear what GitHub will see as code, Birgus escapes that too.
 - Birgus doesn't follow symbolic links or write outside the repository.
 
 ## What changes in the other repositories

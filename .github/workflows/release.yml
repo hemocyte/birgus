@@ -102,8 +102,8 @@ jobs:
         working-directory: dist
         run: |
           version=${TAG#v}
-          sha256sum "mytool-$version-linux-x64.tar.gz" "mytool-$version-linux-arm64.tar.gz" \
-            "mytool-$version-macos-arm64.tar.gz" | tee SHA256SUMS
+          sha256sum "birgus-$version-linux-x64.tar.gz" "birgus-$version-linux-arm64.tar.gz" \
+            "birgus-$version-macos-arm64.tar.gz" | tee SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS

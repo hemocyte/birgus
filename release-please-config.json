@@ -10,7 +10,7 @@
     ".": {
       "extra-files": [
         "README.md",
-        "packages/mytool/main.blood",
+        "packages/birgus/main.blood",
         { "type": "generic", "path": "packages/*/package.blood", "glob": true }
       ]
     }

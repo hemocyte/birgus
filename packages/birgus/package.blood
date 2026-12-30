@@ -1,7 +1,7 @@
 /// The program.
 Package {
-    name: "mytool"
+    name: "birgus"
     version: "0.1.0" // x-release-please-version
-    entry: "mytool.main"
+    entry: "birgus.main"
     caps: [.Env, .Stdio]
 }

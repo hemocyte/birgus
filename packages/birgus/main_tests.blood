@@ -1,7 +1,7 @@
-namespace mytool
+namespace birgus
 
 test "it says its version" {
-    assert answer(["--version"]) == Answer { text: "Mytool ${VERSION}\n", mistake: false }
+    assert answer(["--version"]) == Answer { text: "Birgus ${VERSION}\n", mistake: false }
 }
 
 test "anything else is a mistake" {

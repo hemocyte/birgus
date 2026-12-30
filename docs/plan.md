@@ -1,0 +1,317 @@
+# Birgus: plan
+
+Birgus is a release tool written in Blood, with an MIT license. It checks pull request titles, keeps a release pull request up to date, and makes the tags and GitHub releases when that pull request is merged. One file, `birgus.toml`, configures it per repository.
+
+## Decided
+
+- It's a Hemocyte product. Anyone can use it, and it starts with what our own repositories need.
+- The changelog comes from pull request titles. A pull request can add a short Markdown note.
+- A repository can have several packages, each with its own version, tag and changelog.
+- Prereleases are in version 1.
+- With several packages, a repository chooses between a single release pull request and a separate one for each package.
+- It replaces `check-title`, `release-please` and `find-draft` in `hemocyte/.github`.
+- The format of `birgus.toml` below, with `pull_requests = "single"` as the default.
+- Birgus releases only from `main`. A package in beta gets no stable releases until its stage is removed, because release branches also need new rules and rights on GitHub.
+- The first repository to use it is Birgus itself, after a replay of the eight old Limulus and Pagurus releases.
+
+Not in version 1: release branches, GitLab, publishing to npm or crates.io, custom commit types, writing one package's version into another package's files, and building your programs. Your own jobs still build, attest and publish.
+
+## Configuration
+
+A repository with one version needs no package names. This would be the whole file for Limulus:
+
+```toml
+draft = true
+
+[[files]]
+path = "packages/*/package.blood"
+text = 'version: "{version}"'
+
+[[files]]
+path = "packages/limulus_cli/main.blood"
+text = 'VERSION: str = "{version}"'
+
+[[files]]
+path = "README.md"
+text = ["version={version}", "--tag v{version}", 'tag: "v{version}"']
+stable = true   # only stable releases change this file
+```
+
+With several packages, the same keys go under a name:
+
+```toml
+draft = true
+pull_requests = "separate"   # or "single"
+
+[packages.core]
+paths = ["packages/core/**"]
+
+[[packages.core.files]]
+path = "packages/core/package.blood"
+text = 'version: "{version}"'
+
+[packages.cli]
+paths = ["packages/cli/**", "scripts/install"]
+depends = ["core"]
+prerelease = "beta"
+latest = true   # the one that GitHub shows as "Latest"
+
+[[packages.cli.files]]
+path = "packages/cli/package.blood"
+text = 'version: "{version}"'
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `draft` | Leave the release as a draft, so that your jobs can add files before it's published | `false` |
+| `pull_requests` | With several packages, `"single"` for one release pull request, or `"separate"` for one per package | `"single"` |
+| `paths` | Files that belong to the package. `!` in front excludes | everything, with one version |
+| `files` | Where the version is written | none |
+| `changelog` | The changelog file | `CHANGELOG.md`, or one in the folder of the first path |
+| `tag` | How the tag looks | `v{version}`, or `{name}-v{version}` with several |
+| `depends` | Packages in the same repository that this one contains | none |
+| `prerelease` | The stage, such as `"beta"` | none |
+| `latest` | With several packages, the one that GitHub shows as "Latest" | none |
+| `next` | Force the next version once, such as `"1.0.0"`. The release pull request removes the line | none |
+| `since` | The commit to start from, for a repository without a tag | the first commit |
+
+`text` is plain text, not a regular expression. Birgus replaces only the exact old version inside a match, and stops if a file has no match. The whole version has to match, so 0.1.3 isn't found in 0.1.30 or 0.1.3-beta.1. For a file with `stable = true`, the old version is the last stable one. The sentence about "Limulus 0.1.0" in the Limulus README stays as it is. The text may span lines, which also covers `Cargo.lock` and `uv.lock`.
+
+A misspelled key is an error.
+
+## Commands
+
+| Command | What it does | Runs on |
+| --- | --- | --- |
+| `birgus check` | Checks the title, the configuration and the versions in the files | every pull request |
+| `birgus preview` | Prints the next versions and changelogs, and changes nothing | your computer |
+| `birgus release` | Makes missing tags and releases | every push to `main` |
+| `birgus pr` | Opens, updates or closes the release pull requests | every push to `main`, after `release` |
+
+## Checking pull requests
+
+`birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer.
+
+It also fails when:
+
+- `birgus.toml` has a mistake, or a file no longer has its version text
+- a pull request changes the top version in a changelog, unless it's the release pull request for that package
+- a note names a package that doesn't exist
+- it adds `birgus.toml` or a package while the changelog's top version has no tag, because Birgus would release that version
+
+It warns, without failing, when a `feat` or `fix` touches no package, because that change would never be released.
+
+It only counts a pull request as the release pull request if the branch is `birgus/release`, or `birgus/release-cli` for a separate one, in the same repository. A fork can't pass by using that name.
+
+## From commits to versions
+
+Birgus reads `main` from the last release of each package. We squash, so each commit is one pull request and its title.
+
+Under each changelog heading, Birgus writes a hidden comment with the last commit it read. The next release starts there, not at the tag. Otherwise a commit that lands just before you merge an outdated release pull request would be missing from every changelog. Older entries have no comment, so there it starts at the tag.
+
+**The first version** is 0.1.0, or 0.1.0-beta.1 with a stage, unless `next` says otherwise. Without a tag there's no old version yet, so Birgus replaces whichever version is in the matching text.
+
+**Which package.** The changed files decide, not the scope. A commit that touches two packages counts for both.
+
+**Which version.** The same rules as today:
+
+| Title | Below 1.0 | From 1.0 |
+| --- | --- | --- |
+| breaking (`!`) | minor | major |
+| `feat` | minor | minor |
+| `fix`, `perf` | patch | patch |
+| anything else | no release on its own | no release on its own |
+
+**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease.
+
+**Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. That's new, because today a revert never makes a release.
+
+## Prereleases
+
+`prerelease = "beta"` turns them on for a package. Removing the line turns them off. There's no separate mode or state file, which is what makes this hard in Changesets.
+
+Starting from 1.2.3:
+
+| What's merged | Next version |
+| --- | --- |
+| `prerelease = "beta"` and a `fix` | 1.2.4-beta.1 |
+| a `feat` | 1.3.0-beta.1 |
+| another `fix` | 1.3.0-beta.2 |
+| `prerelease = "rc"` | 1.3.0-rc.1 |
+| the line is removed | 1.3.0 |
+
+- The number before the dash comes from everything since the last stable release. It never goes below the number of the last prerelease, also not for the stable release. So after `next = "1.0.0"` and a first 1.0.0-beta.1, the next ones stay at 1.0.0.
+- A prerelease lists what's new since the previous one. The stable release lists everything since the last stable one.
+- Changing the stage, or removing it after a prerelease, is enough for a release without new commits. Adding one right after a stable release isn't.
+- Birgus refuses a version that isn't higher than the last one, such as going from `rc` back to `beta` for the same number.
+- GitHub marks them as prereleases, and never as "Latest".
+
+**The limit:** Birgus only releases from `main`. While a package is in beta, you can't also release a stable fix for it. That needs release branches, which can come later.
+
+## Changelog and notes
+
+```markdown
+## [0.2.0](https://github.com/hemocyte/limulus/compare/v0.1.3...v0.2.0) (2027-01-04)
+
+### Features
+
+* check scripts in a folder ([#15](https://github.com/hemocyte/limulus/issues/15)) ([1a2b3c4](https://github.com/hemocyte/limulus/commit/1a2b3c4))
+
+  Give a folder instead of a file, and Limulus checks every script in it.
+```
+
+The order is breaking changes, features, fixes, performance. Old release-please entries stay as they are, and Birgus can read their headings.
+
+A note is a file such as `.changes/folders.md`. Its text goes under the entry of the pull request that added it. Notes are files because our squash commits leave out the pull request's description.
+
+With several packages, `.changes/cli/folders.md` is only for `cli`. If the first line of a note is a title, such as `fix(cli): accept long paths`, it replaces the pull request's title for that package. That covers a pull request that's a feature for one package and a fix for another.
+
+A note is deleted once every package it's for has had a stable release with it. Prereleases leave notes alone, because the stable release needs them again. If you merge two release pull requests so quickly that neither deletes a shared note, the next one does. The note isn't listed twice.
+
+Titles that Birgus can't read are listed in the release pull request, so nothing disappears silently.
+
+## The release
+
+1. You merge a normal pull request. Birgus updates the release pull request, called for example `chore: release 0.2.0`.
+2. You merge the release pull request when you want to release.
+3. Birgus makes the tag and the release for every package whose top changelog version has no tag yet.
+4. Your jobs build from the tag, attest, upload and publish the draft.
+
+### One release pull request or several
+
+`pull_requests` decides this for a repository with several packages:
+
+| | `"single"` | `"separate"` |
+| --- | --- | --- |
+| Pull requests | One for everything that's ready | One for each package that's ready |
+| Title | `chore: release cli 1.2.0, core 0.4.1` | `chore: release cli 1.2.0` |
+| Holding a package back | Not possible | Leave its pull request open |
+| CI | Runs once per update | Runs for each pull request |
+| Best for | Packages that belong together | Packages that go their own way |
+
+Separate pull requests can conflict when they change the same file, such as a shared `Cargo.lock`. That's a known problem in release-please. After each merge, Birgus builds the remaining ones again from the new `main`, which removes the conflict.
+
+Dependencies need two more rules with `"separate"`. Say that `cli` depends on `core`:
+
+- `cli` gets the line "Update core to 1.3.0" only after `core` 1.3.0 is released. If `core` has unreleased changes, the pull request for `cli` says so and suggests releasing `core` first. You can still merge it.
+- When both leave a prerelease, Birgus opens the stable pull request for `cli` only after the stable `core` is released.
+
+You can change the setting at any time. Birgus closes the pull requests of the old kind and opens the new ones. Versions, tags and changelogs work the same way in both.
+
+### When something goes wrong
+
+There's no manifest and there are no labels. The tags and the changelog, with its hidden comment, are the whole state:
+
+| What goes wrong | What happens |
+| --- | --- |
+| The job stops between two packages | Running it again makes only what's missing |
+| There's a tag but no release | Running it again makes the release |
+| Another commit lands before the tag is made | The tag still goes on the release commit |
+| A commit lands just before you merge an outdated release pull request | The tag contains it, but the changelog doesn't. The run's summary says so, and the next release lists it and counts it |
+| You close a release pull request | The next push to `main` opens a new one |
+| Nothing is left to release, for example after a revert | Birgus closes the pull request |
+| You merge two release pull requests right after each other | Each package gets its own tag, on its own release commit |
+| Somebody edits the release branch | The next update overwrites it. Use a note instead |
+| Two pushes at the same time | The Birgus jobs wait for each other |
+
+Birgus makes the release commit through GitHub's API, in one step. It only updates the branch if a file would be different, not counting the date and the hidden comment. So a `docs` commit doesn't start another 15 minutes of Limulus CI, unless it changes a file that the release changes too.
+
+## In a workflow
+
+One action in `hemocyte/birgus` covers everything. For pull requests:
+
+```yaml
+- uses: actions/checkout@<commit>
+  with: { fetch-depth: 0, persist-credentials: false }
+- uses: hemocyte/birgus@<commit> # v0.1.0
+  with: { command: check }
+```
+
+And on `main`, with the App's token as today:
+
+```yaml
+release:
+  concurrency: { group: birgus, queue: max }
+  environment: release
+  outputs:
+    tag: ${{ steps.birgus.outputs.tag }}
+  steps:
+    # The App's token and the checkout come first.
+    - uses: hemocyte/birgus@<commit> # v0.1.0
+      id: birgus
+      with: { command: release, token: "${{ steps.app.outputs.token }}" }
+```
+
+Without `queue: max`, GitHub cancels a waiting job when another one arrives. Today the whole workflow waits, so a release that's stuck on a Mac also stops the updates of the release pull request. Here only the Birgus job waits.
+
+In the action, `release` also runs `pr` afterwards. The outputs are:
+
+- `tag`, for a repository with one version. The build jobs can use it as they do now.
+- `releases`, a JSON list with the package, version, tag, `prerelease` and `latest`, for a job matrix.
+
+Birgus writes the ID of the workflow run in each draft, as a hidden comment. The ID stays the same when somebody runs all jobs again, so the outputs still have the right drafts. Today `find-draft` compares commits instead, which misses a release that a later run had to make.
+
+GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`.
+
+## Security
+
+- The job with the App's token runs only Birgus, never code from the repository.
+- Birgus uses `gh` and `git` for everything on the network. Blood's own TLS isn't audited yet.
+- The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
+- Titles reach Birgus through environment variables, never as part of a shell command.
+- In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers.
+- Birgus doesn't follow symbolic links or write outside the repository.
+
+## What changes in the other repositories
+
+Limulus, Pagurus, Vein and the template all use `check-title` and `release-please` from `hemocyte/.github` 0.1.0, pinned to its commit. A pinned commit keeps working, but an update to a version of `.github` without them would break CI and releases. So `.github` removes them only after all four have switched.
+
+**Limulus, Pagurus, Vein and the template**
+- Replace `release-please-config.json` and `.release-please-manifest.json` with `birgus.toml`, and remove the `x-release-please` markers.
+- Use Birgus in `release.yml` and in the `title` job of `ci.yml`. In Limulus and Pagurus, `ci.yml` also looks for the branch name `release-please--`.
+- Shorten the scripts that check the version: `scripts/lib/versions.py` in Limulus and Pagurus, `scripts/check-version.py` in Vein and `scripts/check-version` in the template. They also have to accept versions such as `0.2.0-beta.1`.
+- Update `docs/releasing.md` and the line about release-please in `AGENTS.md`.
+
+No repository needs `since`, because all but the template have a release. A project made from the template starts with one commit.
+
+**`hemocyte/.github`**
+- First, before a repository with several packages uses Birgus: add `refs/tags/*-v*` to the tag rules in `scripts/settings`, because they only protect `v*` today.
+- Give it its own `birgus.toml`, and use Birgus in its `release.yml` and in the `title` job of `ci.yml`. The tests for titles move to Birgus.
+- Last, when nothing uses them: remove `actions/check-title` and `actions/release-please`, with `find-draft`, and take release-please off the allowed actions in `scripts/settings`.
+- Keep `setup-blood`, `restart-run` and `scripts/settings`.
+- Update `docs/releasing.md`. The App no longer needs write access to issues.
+
+## Steps
+
+1. **Everything without GitHub.** Configuration, versions, prereleases, changelogs, file edits, `preview` and `check`. Done when the replay of all eight old releases gives the same versions and version lines, and the same entries: section, text, pull request and commit. Links may differ, because the repositories have moved. The replay adds a `birgus.toml`, which the old commits don't have. The old releases have one package and no prereleases, so those get their own test repositories.
+2. **GitHub, in a test repository.** It has to be public, because GitHub limits attestations and tag rules in private ones. This covers the release pull request, tags, drafts and reruns. Done when every row in the table of failures has been tried, with two packages and one prerelease, and with both values of `pull_requests`.
+3. **Birgus releases itself.** The repository starts from the template, which releases with release-please. Its release workflow stays off until Birgus can do it. The first version is built from source. After that, each version is released by the one before it.
+4. **The other repositories switch**, one pull request each: `.github` for its own releases, then Limulus, Pagurus, Vein and the template. At the end, one more pull request removes the old actions from `.github`.
+
+Step 2 also has to answer these, because they can't be tested locally:
+
+- **Can the App tag an older commit if a workflow file has changed since?** GitHub's documentation says that making a release can need the "Workflows" permission then. If tags need it too, Birgus will stop and tell you which tag to make.
+- **Does GitHub sign the release commit, and does it start CI?**
+- **Can the action verify its program with a read-only token?**
+
+## Size and time
+
+| Part | Lines |
+| --- | --- |
+| Configuration and packages | 500 |
+| Git history, titles and notes | 600 |
+| Versions, prereleases and dependencies | 550 |
+| Changelog and file edits | 650 |
+| GitHub and release steps | 1,000 |
+| Commands and messages | 400 |
+| Tests | 3,350 |
+| Action, workflows and documentation | 900 |
+| **Total** | **about 7,950** |
+
+For comparison, release-please has about 20,700 lines without tests.
+
+## What the maintainer does
+
+- **Before step 2:** make a release App for a public test repository. The repository can be deleted afterwards.
+- **Before step 3:** make the release App for `hemocyte/birgus`, with its policy.
+- **In every step:** merge the pull requests, and approve new settings.

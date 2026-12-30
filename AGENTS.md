@@ -1,6 +1,7 @@
 # Instructions for agents
 
-Read [README.md](README.md) first.
+Read [README.md](README.md) first, and then [docs/plan.md](docs/plan.md). The plan has what was decided, the steps, and
+when each step is done.
 
 ## What you may do on GitHub
 
@@ -19,6 +20,9 @@ Never push to `main`.
 - `caps` in `package.blood` lists what a package may use. Don't add one that it can do without.
 - Run `scripts/check` before you open a pull request, and give it a title that's a conventional commit. The title
   becomes the commit message and the line in the changelog.
+- When the plan turns out to be wrong or incomplete, change it in the same pull request as the code, and say so in the
+  description. Ask the maintainer before you change what's under "Decided".
+- Write Birgus from scratch. Never copy code from release-please, or from Limulus and Pagurus, which are under the GPL.
 - Keep the version in all files as it is. release-please changes it.
 - Give actions in workflows as a full commit with the version in a comment. Pass titles, branch names and
   other outside text to shell commands in environment variables.

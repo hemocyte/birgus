@@ -1,9 +1,9 @@
-/// The `mytool` program.
-namespace mytool
+/// The `birgus` program.
+namespace birgus
 
 priv const VERSION: str = "0.1.0" // x-release-please-version
 
-priv const HELP: str = "usage: mytool [--version] [--help]\n"
+priv const HELP: str = "usage: birgus [--version] [--help]\n"
 
 /// What to print, and whether it's for a mistake in the command line.
 @derive(Eq, Show)
@@ -27,7 +27,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 priv fn answer(args: Vec<str>) -> Answer {
     if args.len() != 1 { return Answer { text: HELP, mistake: true } }
     match args[0] {
-        "--version" => Answer { text: "Mytool ${VERSION}\n", mistake: false }
+        "--version" => Answer { text: "Birgus ${VERSION}\n", mistake: false }
         "--help" => Answer { text: HELP, mistake: false }
         _ => Answer { text: HELP, mistake: true }
     }

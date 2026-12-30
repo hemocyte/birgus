@@ -9,7 +9,7 @@ import json, pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 places = []
 # release-please only changes a line with this comment. Without a version, Blood takes 0.1.0.
-for path in [ROOT / "packages/mytool/main.blood", *sorted(ROOT.glob("packages/*/package.blood"))]:
+for path in [ROOT / "packages/birgus/main.blood", *sorted(ROOT.glob("packages/*/package.blood"))]:
     found = re.search(r'"(\d+\.\d+\.\d+)" // x-release-please-version$', path.read_text(), re.MULTILINE)
     places.append((path, found and found[1]))
 # And every version in such a block of the README.

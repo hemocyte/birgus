@@ -1,0 +1,338 @@
+namespace release
+
+/// Makes a repository from lines such as `fix: a | packages/cli/a +.changes/a.md` and `tag v1.0.0`. The commits are
+/// called c1, c2 and so on. Without files, a commit changes `a`.
+priv fn history(lines: str) -> Repository {
+    let repository = Repository { commits: [], tags: [], notes: [], changelogs: ["", "", ""] }
+    for raw in lines.lines() {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        if line.starts_with("tag ") {
+            repository.tags.push(Tag { name: line[4..].clone(), commit: "c${repository.commits.len()}" })
+            continue
+        }
+        let parts = line.split(" | ")
+        let commit = Commit { hash: "c${repository.commits.len() + 1}", subject: parts[0].clone() }
+        let paths = if parts.len() > 1 { parts[1].clone() } else { "a" }
+        for path in paths.split(" ") {
+            if path.starts_with("+") { commit.added.push(path[1..].clone()) }
+            commit.files.push(path.replace("+", ""))
+        }
+        repository.commits.push(commit)
+    }
+    repository
+}
+
+/// What a plan says, such as `cli 1.2.0: feat a; fix b; core 1.3.0`.
+priv fn told(config: Config, repository: Repository) -> str {
+    let plan = make_plan(config, repository) catch { problem => return problem.text.clone() }
+    let out: Vec<str> = []
+    for outlook in plan {
+        let name = if config.named { "${config.packages[outlook.package].name} " } else { "" }
+        if !outlook.waits_for.is_empty() { out.push("${name}waits for ${outlook.waits_for}") }
+        let .Some(release) = outlook.release else { continue }
+        let parts: Vec<str> = []
+        for item in release.items {
+            let kind = match item.section { .Breaking => "breaking", .Features => "feat", .Fixes => "fix", .Performance => "perf" }
+            parts.push("${kind} ${item.text}")
+        }
+        for update in release.updates { parts.push("${update.name} ${update.version}") }
+        for other in release.behind { parts.push("behind ${other}") }
+        out.push("${name}${release.version}: ${std.text.join(parts, "; ")}".trim())
+    }
+    std.text.join(out, " / ")
+}
+
+priv fn next(config: str, lines: str) -> str {
+    let read = read_config(config) catch { problem => return problem.text.clone() }
+    told(read, history(lines))
+}
+
+test "the first version" {
+    assert next("", "feat: a\nfix: b\ndocs: c") == "0.1.0: feat a; fix b"
+    assert next("prerelease = 'beta'", "feat: a") == "0.1.0-beta.1: feat a"
+    assert next("next = '1.0.0'", "feat: a") == "1.0.0: feat a"
+    assert next("next = '1.0.0'", "chore: a") == "1.0.0:"
+    assert next("", "Initial commit\nchore: start") == ""
+    assert next("since = 'c222222'", "feat: a") == "`since` in birgus.toml is c222222, which isn't a commit on main"
+}
+
+test "since has the commit it names" {
+    let config = read_config("since = 'abcdef0'")?
+    let repository = history("feat: a\nfeat: b\nfeat: c")
+    repository.commits[1].hash = "abcdef0123"
+    assert told(config, repository) == "0.1.0: feat b; feat c"
+}
+
+test "titles move the version" {
+    assert next("", "feat: a\ntag v0.3.1\nfix: b") == "0.3.2: fix b"
+    assert next("", "feat: a\ntag v0.3.1\nfix: b\nfeat: c\nperf: d") == "0.4.0: fix b; feat c; perf d"
+    assert next("", "feat: a\ntag v0.3.1\nrefactor!: b") == "0.4.0: breaking b"
+    assert next("", "feat: a\ntag v1.2.3\nfeat!: b\nfix: c") == "2.0.0: breaking b; fix c"
+    assert next("", "feat: a\ntag v1.2.3\ndocs: b\nci: c") == ""
+    assert next("next = '3.0.0'", "feat: a\ntag v1.2.3\ndocs: b") == "3.0.0:"
+}
+
+test "the highest tag on main is the last release" {
+    assert next("", "a\ntag v0.9.0\ntag other\nb\ntag v0.10.0\nfix: c") == "0.10.1: fix c"
+    // A tag for a release on another branch doesn't count.
+    let repository = history("feat: a\ntag v0.1.0\nfix: b")
+    repository.tags.push(Tag { name: "v5.0.0", commit: "elsewhere" })
+    assert told(read_config("")?, repository) == "0.1.1: fix b"
+    repository.tags.push(Tag { name: "v0.1.1", commit: "elsewhere" })
+    assert told(read_config("")?, repository).contains("there's a tag v0.1.1 outside the history of main")
+}
+
+// Every row of the table under "Prereleases" in docs/plan.md.
+test "prereleases, step by step" {
+    let start = "feat: a\ntag v1.2.3\n"
+    let beta = "prerelease = 'beta'"
+    assert next(beta, "${start}fix: b") == "1.2.4-beta.1: fix b"
+    let one = "${start}fix: b\ntag v1.2.4-beta.1\n"
+    assert next(beta, "${one}feat: c") == "1.3.0-beta.1: feat c"
+    let two = "${one}feat: c\ntag v1.3.0-beta.1\n"
+    assert next(beta, "${two}fix: d") == "1.3.0-beta.2: fix d"
+    let three = "${two}fix: d\ntag v1.3.0-beta.2\n"
+    assert next("prerelease = 'rc'", "${three}chore: e") == "1.3.0-rc.1:"
+    let four = "${three}chore: e\ntag v1.3.0-rc.1\n"
+    assert next("", "${four}chore: f") == "1.3.0: fix b; feat c; fix d"
+    assert next("", "${three}perf: g") == "1.3.0: fix b; feat c; fix d; perf g"
+}
+
+test "a stage is only a reason to release if there was a prerelease" {
+    assert next("prerelease = 'beta'", "feat: a\ntag v1.2.3\nchore: b") == ""
+    assert next("prerelease = 'beta'", "feat: a\ntag v1.2.4-beta.1\nchore: b") == ""
+}
+
+test "the number stays after next" {
+    let start = "feat: a\ntag v0.9.0\n"
+    assert next("prerelease = 'beta'\nnext = '1.0.0'", "${start}fix: b") == "1.0.0-beta.1: fix b"
+    assert next("prerelease = 'beta'", "${start}fix: b\ntag v1.0.0-beta.1\nfix: c") == "1.0.0-beta.2: fix c"
+    assert next("", "${start}fix: b\ntag v1.0.0-beta.1\nfix: c") == "1.0.0: fix b; fix c"
+    assert next("prerelease = 'beta'", "${start}fix: b\ntag v1.0.0-beta.9\nfix: c\ntag v1.0.0-beta.10\nfix: d") == "1.0.0-beta.11: fix d"
+}
+
+test "betas before the first stable release" {
+    assert next("prerelease = 'beta'", "feat: a\ntag v0.1.0-beta.1\nfeat!: b") == "0.1.0-beta.2: breaking b"
+    assert next("", "feat: a\ntag v0.1.0-beta.1\nfix: b") == "0.1.0: feat a; fix b"
+}
+
+test "it refuses a version that isn't higher" {
+    assert next("prerelease = 'beta'", "feat: a\ntag v1.0.0\nfix: b\ntag v1.0.1-rc.1\nfix: c").contains("1.0.1-beta.1, which isn't higher than 1.0.1-rc.1")
+    assert next("prerelease = 'beta'", "feat: a\ntag v1.0.0\nfix: b\ntag v1.0.1-rc.1\nfeat: c") == "1.1.0-beta.1: feat c"
+    assert next("next = '1.0.0'", "feat: a\ntag v1.0.0\nfix: b").contains("isn't higher than 1.0.0")
+}
+
+test "the hidden comment wins over the tag" {
+    let repository = history("feat: a\nfix: late\nchore: release 0.1.0\ntag v0.1.0\ndocs: b")
+    let config = read_config("")?
+    assert told(config, repository) == ""
+    repository.changelogs[0] = "## 0.1.0\n<!-- birgus: c1 -->\n"
+    assert told(config, repository) == "0.1.1: fix late"
+    repository.changelogs[0] = "## 0.1.0\n<!-- birgus: gone -->\n"
+    assert told(config, repository).contains("gone, which isn't a commit on main")
+}
+
+test "it stops if the last entry has no tag" {
+    let repository = history("feat: a\ntag v0.1.0\nfix: b")
+    repository.changelogs[0] = "## 0.2.0\n## 0.1.0\n"
+    assert told(read_config("")?, repository).contains("0.2.0 is in CHANGELOG.md, but there's no tag v0.2.0 on main")
+}
+
+test "reverts" {
+    let start = "feat: old (#1)\ntag v1.0.0\n"
+    // Neither is listed if the original isn't released.
+    assert next("", "${start}feat: a (#2)\nrevert: feat: a (#3)") == ""
+    assert next("", "${start}feat: a (#2)\nfix: b\nrevert: feat: a (#2) (#3)") == "1.0.1: fix b"
+    // A released one is a patch, and a fix.
+    assert next("", "${start}revert: feat: old (#3)") == "1.0.1: fix revert \"old\""
+    assert next("", "${start}revert: docs: old (#3)") == ""
+    // Only the last of two with the same title goes, or the one with the number.
+    assert next("", "${start}fix: a (#2)\nfix: a (#3)\nrevert: fix: a (#4)") == "1.0.1: fix a"
+    let repository = history("${start}fix: a (#2)\nfix: a (#3)\nrevert: fix: a (#2) (#4)")
+    let plan = make_plan(read_config("")?, repository)?
+    if plan[0].release is .Some(release) {
+        assert [item.number.clone() for item in release.items] == ["3"]
+    } else { assert false }
+}
+
+test "a revert of a revert" {
+    let start = "feat: old\ntag v1.0.0\nfeat: a (#2)\nrevert: feat: a (#3)\n"
+    assert next("", "${start}revert: revert: feat: a (#4)") == "1.1.0: feat a"
+    assert next("", "${start}revert: revert: feat: a (#3) (#4)") == "1.1.0: feat a"
+    assert next("", "${start}revert: revert: feat: a (#4)\nrevert: revert: revert: feat: a (#5)") == ""
+    assert next("", "${start}feat: a (#4)") == "1.1.0: feat a"
+    assert next("", "fix: a\ntag v1.0.0\nrevert: fix: a\nrevert: revert: fix: a") == ""
+    assert next("", "fix: a\nrevert: fix: a\ntag v1.0.0\nrevert: revert: fix: a") == "1.0.1: fix revert \"revert \"a\"\""
+}
+
+test "a revert of something that only a beta has" {
+    let start = "fix: old\ntag v1.0.0\nfeat: a\nfix: b\ntag v1.1.0-beta.1\nrevert: feat: a\n"
+    assert next("prerelease = 'beta'", start) == "1.1.0-beta.2: fix revert \"a\""
+    assert next("", start) == "1.1.0: fix b"
+}
+
+test "titles that it can't read" {
+    let repository = history("feat: a\ntag v1.0.0\nfix: b\nUpdate README\nrevert: something")
+    let plan = make_plan(read_config("")?, repository)?
+    assert [unread.subject.clone() for unread in plan[0].unread] == ["Update README", "revert: something"]
+}
+
+priv const TWO: str = "[packages.core]\npaths = ['core/**']\n[packages.cli]\npaths = ['cli/**', '!cli/docs/**']\ndepends = ['core']\n"
+priv const RELEASED: str = "feat: a | core/a cli/a\ntag core-v1.0.0\ntag cli-v1.0.0\n"
+
+priv fn separate(config: str) -> str { "pull_requests = 'separate'\n${config}" }
+
+test "the files decide which package it is" {
+    assert next(TWO, "feat(core): a | cli/a\nfix: b | cli/b core/b\nfix: c | cli/docs/c\nfix: d | d") == "core 0.1.0: fix b / cli 0.1.0: feat a; fix b"
+    assert next(TWO, "${RELEASED}fix: b | cli/b") == "cli 1.0.1: fix b"
+}
+
+test "a new version of a dependency is a patch" {
+    assert next(TWO, "${RELEASED}feat!: b | core/b") == "core 2.0.0: breaking b / cli 1.0.1: core 2.0.0"
+    assert next(TWO, "${RELEASED}fix: b | core/b\nfeat: c | cli/c") == "core 1.0.1: fix b / cli 1.1.0: feat c; core 1.0.1"
+    // It isn't listed again after they were released together.
+    assert next(TWO, "${RELEASED}fix: b | core/b\nchore: release\ntag core-v1.0.1\ntag cli-v1.0.1\nfix: c | cli/c") == "cli 1.0.2: fix c"
+    // The first release doesn't list its parts.
+    assert next(TWO, "feat: a | core/a\ntag core-v1.0.0\nfix: b | cli/b core/b") == "core 1.0.1: fix b / cli 0.1.0: fix b"
+}
+
+test "dependencies of dependencies" {
+    let three = "${TWO}[packages.app]\npaths = ['app/**']\ndepends = ['cli']\n"
+    let released = "feat: a | core/a cli/a app/a\ntag core-v1.0.0\ntag cli-v1.0.0\ntag app-v1.0.0\n"
+    assert next(three, "${released}fix: b | core/b") == "core 1.0.1: fix b / cli 1.0.1: core 1.0.1 / app 1.0.1: cli 1.0.1"
+    assert next(separate(three), "${released}fix: b | core/b") == "core 1.0.1: fix b"
+}
+
+test "separate pull requests take a dependency after its release" {
+    assert next(separate(TWO), "${RELEASED}fix: b | core/b") == "core 1.0.1: fix b"
+    assert next(separate(TWO), "${RELEASED}fix: b | core/b\nfix: c | cli/c") == "core 1.0.1: fix b / cli 1.0.1: fix c; behind core"
+    assert next(separate(TWO), "${RELEASED}fix: b | core/b\nchore: release\ntag core-v1.0.1") == "cli 1.0.1: core 1.0.1"
+    // Only the newest version is listed.
+    let twice = "${RELEASED}fix: b | core/b\nchore: release\ntag core-v1.0.1\nfeat: c | core/c\nchore: release\ntag core-v1.1.0\n"
+    assert next(separate(TWO), twice) == "cli 1.0.1: core 1.1.0"
+    assert next(separate(TWO), "${twice}chore: release\ntag cli-v1.0.1") == ""
+}
+
+test "a package waits until its dependency has left the prerelease" {
+    let beta = "${RELEASED}feat: b | core/b cli/b\nchore: release\ntag core-v1.1.0-beta.1\ntag cli-v1.1.0-beta.1\nchore: remove the stage\n"
+    assert next(TWO, beta) == "core 1.1.0: feat b / cli 1.1.0: feat b; core 1.1.0"
+    assert next(separate(TWO), beta) == "core 1.1.0: feat b / cli waits for core"
+    assert next(separate(TWO), "${beta}chore: release\ntag core-v1.1.0") == "cli 1.1.0: feat b; core 1.1.0"
+}
+
+test "release pull requests and their titles" {
+    let both = history("${RELEASED}feat: b | core/b cli/b")
+    let single = read_config(TWO)?
+    let plan = make_plan(single, both)?
+    assert pull_requests(single, plan) == [[0u64, 1]]
+    assert pull_request_title(single, plan, [0, 1]) == "chore: release core 1.1.0, cli 1.1.0"
+    let several = read_config(separate(TWO))?
+    let apart = make_plan(several, both)?
+    assert pull_requests(several, apart) == [[0u64], [1]]
+    assert pull_request_title(several, apart, [1]) == "chore: release cli 1.1.0"
+    let one = read_config("")?
+    let alone = make_plan(one, history("feat: a"))?
+    assert pull_request_title(one, alone, pull_requests(one, alone)[0]) == "chore: release 0.1.0"
+    assert pull_requests(one, make_plan(one, history("docs: a"))?).is_empty()
+}
+
+priv fn note(path: str, text: str) -> Note { Note { path: path.clone(), text: text.clone() } }
+
+/// The notes in a plan, each as `package: text`, and then the ones that the release pull requests delete.
+priv fn told_notes(config: str, repository: Repository) -> str fails { Problem } {
+    let read = read_config(config)?
+    let plan = make_plan(read, repository)?
+    let out: Vec<str> = []
+    for outlook in plan {
+        let .Some(release) = outlook.release else { continue }
+        for item in release.items { out.push("${read.packages[outlook.package].name} ${item.text}: ${item.note}".trim()) }
+    }
+    for packages in pull_requests(read, plan) {
+        for path in finished_notes(read, repository, plan, packages)? { out.push("delete ${path}") }
+    }
+    std.text.join(out, " / ")
+}
+
+test "a note goes under the pull request that added it" {
+    let repository = history("feat: a | a +.changes/a.md\nfix: b | b .changes/a.md")
+    repository.notes = [note(".changes/a.md", "\nMore about a.\n\n* one\n")]
+    assert told_notes("", repository)? == "a: More about a.\n\n* one / b: / delete .changes/a.md"
+    assert told_notes("prerelease = 'beta'", repository)? == "a: More about a.\n\n* one / b:"
+}
+
+test "a note with a title replaces the one of the pull request" {
+    let repository = history("feat: a | core/a cli/a +.changes/a.md +.changes/cli/b.md")
+    repository.notes = [note(".changes/cli/b.md", "fix(x): b\n\nMore.")]
+    assert told_notes(TWO, repository)? == "core a: / cli b: More. / delete .changes/cli/b.md"
+    // The package's own folder wins.
+    repository.notes.push(note(".changes/a.md", "perf: c"))
+    assert told_notes(TWO, repository)?.starts_with("core c: / cli b: More. / ")
+    repository.notes = [note(".changes/a.md", "perf: c"), note(".changes/cli/b.md", "docs: b")]
+    // cli has nothing to release, so both notes stay.
+    assert told_notes(TWO, repository)? == "core c:"
+}
+
+test "a note for a package makes its pull request count for it" {
+    let repository = history("${RELEASED}fix: b | shared +.changes/cli/b.md")
+    assert told_notes(TWO, repository)? == "cli b:"
+}
+
+test "a shared note stays until every package has it in a stable release" {
+    let repository = history("${RELEASED}fix: b | core/b cli/b +.changes/b.md")
+    repository.notes = [note(".changes/b.md", "More.")]
+    assert told_notes(TWO, repository)? == "core b: More. / cli b: More. / delete .changes/b.md"
+    assert told_notes(separate(TWO), repository)? == "core b: More. / cli b: More."
+    repository.commits.push(Commit { hash: "c3", subject: "chore: release" })
+    repository.tags.push(Tag { name: "core-v1.0.1", commit: "c3" })
+    assert told_notes(separate(TWO), repository)? == "cli b: More. / delete .changes/b.md"
+    // Both were merged so quickly that neither deleted it. The next one does, and doesn't list it again.
+    repository.tags.push(Tag { name: "cli-v1.0.1", commit: "c3" })
+    repository.commits.push(Commit { hash: "c4", subject: "fix: c", files: ["cli/c"] })
+    assert told_notes(separate(TWO), repository)? == "cli c: / delete .changes/b.md"
+}
+
+test "a new note can have the name of an old one" {
+    let repository = history("feat: a | a +.changes/x.md\nchore: release | .changes/x.md\ntag v1.0.0\nfix: b | b +.changes/x.md")
+    repository.notes = [note(".changes/x.md", "New.")]
+    assert told_notes("", repository)? == "b: New. / delete .changes/x.md"
+}
+
+test "a note for a package that doesn't exist" {
+    let repository = history("feat: a | core/a")
+    repository.notes = [note(".changes/clj/b.md", "b")]
+    assert told(read_config(TWO)?, repository) == ".changes/clj/b.md is for a package that doesn't exist"
+    assert told(read_config("")?, repository) == ".changes/clj/b.md is for a package that doesn't exist"
+}
+
+test "two reverts of the same title take away two pull requests" {
+    let start = "chore: a\ntag v1.0.0\nfix: a (#2)\nfix: a (#3)\nrevert: fix: a (#4)\n"
+    assert next("", "${start}revert: fix: a (#5)") == ""
+}
+
+test "a revert can use the title from a note" {
+    let repository = history("chore: a\ntag v1.0.0\nchore: b | b +.changes/b.md\nrevert: feat: better")
+    repository.notes = [note(".changes/b.md", "feat: better")]
+    assert told(read_config("")?, repository) == ""
+}
+
+test "versions that were released together aren't listed again, also if a commit came in between" {
+    let repository = history("${RELEASED}fix: b | core/b\nfix: late | cli/late\nchore: release\ntag core-v1.0.1\ntag cli-v1.0.1")
+    let config = read_config(TWO)?
+    repository.changelogs = ["## 1.0.1\n<!-- birgus: c2 -->\n", "## 1.0.1\n<!-- birgus: c2 -->\n"]
+    assert told(config, repository) == "cli 1.0.2: fix late"
+}
+
+test "dependencies between prereleases" {
+    let betas = separate(TWO.replace("[packages.cli]", "prerelease = 'beta'\n[packages.cli]\nprerelease = 'beta'"))
+    let one = "${RELEASED}feat: b | core/b cli/b\nchore: release\ntag core-v1.1.0-beta.1\ntag cli-v1.1.0-beta.1\n"
+    // Both stay in beta, so nothing waits.
+    assert next(betas, "${one}fix: c | cli/c") == "cli 1.1.0-beta.2: fix c"
+    let two = "${one}fix: d | core/d\nchore: release\ntag core-v1.1.0-beta.2\n"
+    assert next(betas, two) == "cli 1.1.0-beta.2: core 1.1.0-beta.2"
+    // The stable release lists the dependency again, although a beta had it.
+    let three = "${two}chore: release\ntag cli-v1.1.0-beta.2\nchore: remove the stage\n"
+    assert next(TWO, "${three}chore: release\ntag core-v1.1.0") == "cli 1.1.0: feat b; core 1.1.0"
+    let only_cli = "${RELEASED}fix: b | cli/b\nchore: release\ntag cli-v1.0.1-beta.1\nfix: c | core/c\nchore: release\ntag core-v1.0.1\nchore: release\ntag cli-v1.0.1-beta.2\n"
+    assert next(separate(TWO), only_cli) == "cli 1.0.1: fix b; core 1.0.1"
+}

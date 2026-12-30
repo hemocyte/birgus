@@ -1,0 +1,230 @@
+/// What commits mean for a package: the lines of its changelog, and how far its version moves.
+namespace release
+
+/// A commit on `main`, which is one pull request.
+pub struct Commit {
+    pub hash: str
+    /// The first line of the message.
+    pub subject: str
+    /// Every path that it added, changed or deleted.
+    pub files: Vec<str> = []
+    /// The ones that it added.
+    pub added: Vec<str> = []
+}
+
+/// A file in `.changes` as it is now.
+pub struct Note {
+    pub path: str
+    pub text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Section {
+    Breaking
+    Features
+    Fixes
+    Performance
+}
+
+/// A line of the changelog. The texts are as people wrote them.
+@derive(Eq, Show)
+pub struct Item {
+    pub section: Section
+    pub scope: str
+    pub text: str
+    pub number: str
+    pub commit: str
+    pub note: str
+}
+
+/// A title that Birgus can't read, or the `revert: ` of one.
+@derive(Eq, Show)
+pub struct Unread {
+    pub commit: str
+    pub subject: str
+}
+
+pub struct Changes {
+    pub items: Vec<Item>
+    pub step: Step
+    pub unread: Vec<Unread>
+}
+
+/// A note, and the pull request and package that it belongs to.
+pub struct PlacedNote {
+    pub path: str
+    /// The package whose folder it's in.
+    pub only: Option<u64>
+    /// The position of the commit that added it. There's none if it isn't committed yet.
+    pub commit: Option<u64>
+    pub title: Option<Title>
+    pub body: str
+}
+
+pub const NOTES: str = ".changes/"
+
+/// Whether a path is a note, and which package's folder it's in. Fails if there's no such package.
+pub fn note_package(config: Config, path: str) -> Option<Option<u64>> fails { Problem } {
+    if !path.starts_with(NOTES) || !path.ends_with(".md") { return .None }
+    let parts = path[NOTES.len()..].clone().split("/")
+    if parts.len() == 1 { return .Some(.None) }
+    if parts.len() == 2 && config.named && find_unit(config, parts[0]) is .Some(at) { return .Some(.Some(at)) }
+    fail Problem { text: "${path} is for a package that doesn't exist" }
+}
+
+/// Finds the commit that added each note, and takes the title off the notes that have one.
+pub fn place_notes(config: Config, commits: [Commit], notes: [Note]) -> Vec<PlacedNote> fails { Problem } {
+    // A note can have the name of one that was deleted long ago, so the last commit counts.
+    let added = Map.new<str, u64>()
+    for i in 0..commits.len() {
+        for path in commits[i].added {
+            if path.starts_with(NOTES) { added.insert(path.clone(), i) }
+        }
+    }
+    let out: Vec<PlacedNote> = []
+    for note in notes {
+        let .Some(only) = note_package(config, note.path)? else { continue }
+        let text = note.text.trim()
+        let end = text.find("\n") catch { std.NotFound {} => text.len() }
+        let title = read_title(text[..end].trim())
+        let body = if title.is_some() { text[end..].trim() } else { text.clone() }
+        out.push(PlacedNote { path: note.path.clone(), only, commit: added.lookup(note.path), title, body })
+    }
+    out
+}
+
+/// Whether a commit counts for a package: it changed one of its files, or added a note for it.
+pub fn counts_for(config: Config, package: u64, commit: Commit) -> bool {
+    let unit = config.packages[package]
+    for path in commit.files {
+        if any_matches(unit.paths, path) { return true }
+    }
+    if !config.named { return false }
+    let folder = "${NOTES}${unit.name}/"
+    for path in commit.added {
+        if path.starts_with(folder) && path.ends_with(".md") { return true }
+    }
+    false
+}
+
+/// A pull request, as one package sees it.
+priv struct Pull {
+    commit: u64
+    /// What a revert can call it: its title, and the one from a note.
+    names: Vec<str>
+    number: str
+    title: Title
+    note: str
+    /// The pull request in the same list that this one reverts.
+    reverts: Option<u64>
+    /// Whether it still counts, because nothing reverted it.
+    counts: bool
+}
+
+/// Reads the commits from `from` on that count for a package.
+pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [PlacedNote], from: u64) -> Changes {
+    let pulls: Vec<Pull> = []
+    let unread: Vec<Unread> = []
+    for i in from..commits.len() {
+        if !counts_for(config, package, commits[i]) { continue }
+        let line = split_number(commits[i].subject)
+        let title = read_title(line.title)
+        let names: Vec<str> = [line.title.clone()]
+        let texts: Vec<str> = []
+        // A title in the package's own folder wins over one for all packages.
+        let own = false
+        let found = false
+        for note in notes {
+            if note.commit != .Some(i) || note.only is .Some(only) && only != package { continue }
+            if !note.body.is_empty() { texts.push(note.body.clone()) }
+            if note.title is .Some(better) && (!found || !own && note.only.is_some()) {
+                title = .Some(better.clone())
+                own = note.only.is_some()
+                found = true
+            }
+        }
+        let .Some(read) = title else {
+            unread.push(Unread { commit: commits[i].hash.clone(), subject: commits[i].subject.clone() })
+            continue
+        }
+        if found { names.push(show_title(read)) }
+        if read.kind == "revert" && read.reverted().is_none() {
+            unread.push(Unread { commit: commits[i].hash.clone(), subject: commits[i].subject.clone() })
+        }
+        let note = std.text.join(texts, "\n\n")
+        let pull = Pull { commit: i, names, number: line.number.clone(), title: read, note, reverts: .None, counts: true }
+        if pull.title.kind == "revert" { pull.reverts = find_reverted(pulls, pull.title.text) }
+        let target = pull.reverts
+        pulls.push(pull)
+        if target is .Some(at) { set_counts(mut pulls, at, false) }
+    }
+    let items: Vec<Item> = []
+    let step: Step = .Stay
+    for pull in pulls {
+        // A revert of something in the same list leaves no trace, and neither does what it reverts.
+        if !pull.counts || pull.reverts.is_some() { continue }
+        let .Some(section) = section_of(pull.title) else { continue }
+        step = step.larger(pull.title.step())
+        items.push(Item {
+            section,
+            scope: scope_of(pull.title),
+            text: describe(pull.title),
+            number: pull.number.clone(),
+            commit: commits[pull.commit].hash.clone(),
+            note: pull.note.clone(),
+        })
+    }
+    Changes { items, step, unread }
+}
+
+/// The last pull request that still counts and has this title, which may end with its number.
+priv fn find_reverted(pulls: [Pull], title: str) -> Option<u64> {
+    let line = split_number(title)
+    for exact in [true, false] {
+        let i = pulls.len()
+        while i > 0 {
+            i = i - 1
+            let pull = pulls[i]
+            if !pull.counts { continue }
+            if exact && pull.names.contains(title) { return .Some(i) }
+            if !exact && pull.number == line.number && pull.names.contains(line.title) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// Turns a pull request off or on. If it's a revert itself, what it reverted turns the other way.
+priv fn set_counts(mut pulls: Vec<Pull>, at: u64, counts: bool) {
+    let next: Option<u64> = .Some(at)
+    let value = counts
+    while next is .Some(i) {
+        pulls[i].counts = value
+        next = pulls[i].reverts
+        value = !value
+    }
+}
+
+priv fn section_of(title: Title) -> Option<Section> {
+    if title.breaking { return .Some(.Breaking) }
+    if title.step() == .Stay { return .None }
+    match title.kind {
+        "feat" => .Some(.Features)
+        "perf" => .Some(.Performance)
+        _ => .Some(.Fixes)
+    }
+}
+
+/// The text for the changelog. For a revert that's `revert "check folders"`.
+priv fn describe(title: Title) -> str {
+    if title.reverted() is .Some(original) { "revert \"${describe(original)}\"" } else { title.text.clone() }
+}
+
+priv fn scope_of(title: Title) -> str {
+    if title.scope.is_empty() && title.reverted() is .Some(original) { scope_of(original) } else { title.scope.clone() }
+}
+
+priv fn show_title(title: Title) -> str {
+    let scope = if title.scope.is_empty() { "" } else { "(${title.scope})" }
+    let mark = if title.breaking { "!" } else { "" }
+    "${title.kind}${scope}${mark}: ${title.text}"
+}

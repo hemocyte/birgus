@@ -1,0 +1,49 @@
+/// The headings of a changelog, which say what was released before.
+namespace release
+
+pub struct Heading {
+    pub version: Version
+    /// The last commit that the entry covers, from the hidden comment below the heading. Empty without one.
+    pub read: str
+    /// Where the heading starts.
+    pub at: u64
+}
+
+priv const COMMENT: str = "<!-- birgus: "
+priv const COMMENT_END: str = " -->"
+
+/// Reads headings such as `## [1.2.3](https://...) (2027-01-04)` and `## 0.1.0 (2026-12-26)`, the newest first.
+pub fn read_headings(changelog: str) -> Vec<Heading> {
+    let out: Vec<Heading> = []
+    let at: u64 = 0
+    while at < changelog.len() {
+        let end = line_end(changelog, at)
+        if heading_version(changelog[at..end]) is .Some(version) {
+            let read = ""
+            if end < changelog.len() {
+                let next = changelog[end + 1..line_end(changelog, end + 1)].trim()
+                if next.starts_with(COMMENT) && next.ends_with(COMMENT_END) && next.len() > COMMENT.len() + COMMENT_END.len() {
+                    read = next[COMMENT.len()..next.len() - COMMENT_END.len()].clone()
+                }
+            }
+            out.push(Heading { version: version.clone(), read, at })
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// The hidden comment that `read_headings` finds again.
+pub fn hidden_comment(commit: str) -> str { "${COMMENT}${commit}${COMMENT_END}" }
+
+priv fn heading_version(line: str) -> Option<Version> {
+    if !line.starts_with("## ") { return .None }
+    let at: u64 = 3
+    if line[at..].starts_with("[") { at = at + 1 }
+    if line[at..].starts_with("v") { at = at + 1 }
+    let .Some(found) = find_version(line, at) else { return .None }
+    if found.end < line.len() && line.byte(found.end) != ']' && !std.text.is_ascii_space(line.byte(found.end)) { return .None }
+    .Some(found.version.clone())
+}
+
+priv fn line_end(text: str, from: u64) -> u64 { text.find_from("\n", from) catch { std.NotFound {} => text.len() } }

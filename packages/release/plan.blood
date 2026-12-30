@@ -1,0 +1,291 @@
+/// Which packages get a new version, and which one.
+namespace release
+
+/// Everything about a repository that a plan needs.
+pub struct Repository {
+    /// The commits on `main`, from the first to the last.
+    pub commits: Vec<Commit>
+    pub tags: Vec<Tag>
+    pub notes: Vec<Note>
+    /// The changelog of each package in the configuration, in the same order. Empty if there's no file.
+    pub changelogs: Vec<str>
+}
+
+pub struct Tag {
+    pub name: str
+    pub commit: str
+}
+
+/// What's next for a package.
+pub struct Outlook {
+    pub package: u64
+    pub release: Option<Release>
+    /// A package that has to leave its prerelease first. Empty if there's none.
+    pub waits_for: str
+    pub unread: Vec<Unread>
+    /// How many of the commits a stable release already has.
+    pub done: u64
+}
+
+pub struct Release {
+    pub version: Version
+    pub tag: str
+    /// The last release of any kind, whose version most files have.
+    pub previous: Option<Version>
+    pub previous_stable: Option<Version>
+    /// The tag that the list of changes starts after, or empty if it has everything.
+    pub since: str
+    /// The last commit that Birgus read for it.
+    pub read: str
+    pub items: Vec<Item>
+    pub updates: Vec<Update>
+    /// Packages that this one depends on and that have changes to release first.
+    pub behind: Vec<str>
+}
+
+/// A new version of a package that this one contains.
+@derive(Eq, Show)
+pub struct Update {
+    pub name: str
+    pub version: Version
+}
+
+/// A release that was made before, and the position of its commit.
+priv struct Done {
+    version: Version
+    at: u64
+}
+
+/// Works out what's next for each package, in the order of the configuration.
+pub fn make_plan(config: Config, repository: Repository) -> Vec<Outlook> fails { Problem } {
+    let positions = Map.new<str, u64>()
+    for i in 0..repository.commits.len() { positions.insert(repository.commits[i].hash.clone(), i) }
+    let past = [releases_of(unit, repository.tags, positions) for unit in config.packages]
+    let notes = place_notes(config, repository.commits, repository.notes)?
+    // A package comes after the ones it depends on, so that it knows their next versions.
+    let planned: Vec<Outlook> = []
+    for package in order(config)? {
+        planned.push(look_ahead(config, package, repository, positions, past, notes, planned)?)
+    }
+    planned.sort_by { (a: Outlook, b: Outlook) -> Ordering => a.package.cmp(b.package) }
+    planned
+}
+
+/// The notes to delete in a release pull request for some packages: every package that a note is for has it in a
+/// stable release, or gets it in one with this pull request.
+pub fn finished_notes(config: Config, repository: Repository, plan: [Outlook], packages: Vec<u64>) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    for note in place_notes(config, repository.commits, repository.notes)? {
+        let .Some(commit) = note.commit else { continue }
+        let here = false
+        let finished = true
+        for outlook in plan {
+            if note.only is .Some(only) && only != outlook.package { continue }
+            if !counts_for(config, outlook.package, repository.commits[commit]) { continue }
+            let stable = outlook.release is .Some(release) && release.version.is_stable()
+            if stable && packages.contains(outlook.package) { here = true } else if outlook.done <= commit { finished = false }
+        }
+        if here && finished { out.push(note.path.clone()) }
+    }
+    out
+}
+
+/// The packages of each release pull request.
+pub fn pull_requests(config: Config, plan: [Outlook]) -> Vec<Vec<u64>> {
+    let ready = [outlook.package for outlook in plan if outlook.release.is_some()]
+    if config.separate { return [[package] for package in ready] }
+    if ready.is_empty() { [] } else { [ready] }
+}
+
+/// The title of a release pull request, such as `chore: release cli 1.2.0, core 0.4.1`.
+pub fn pull_request_title(config: Config, plan: [Outlook], packages: Vec<u64>) -> str {
+    let names: Vec<str> = []
+    for outlook in plan {
+        if !packages.contains(outlook.package) { continue }
+        let .Some(release) = outlook.release else { continue }
+        let name = config.packages[outlook.package].name
+        names.push(if name.is_empty() { "${release.version}" } else { "${name} ${release.version}" })
+    }
+    "chore: release ${std.text.join(names, ", ")}"
+}
+
+/// The version after some changes. `stable` is the last stable release, and `step` is how far everything since then
+/// moves it.
+pub fn next_version(last: Option<Version>, stable: Option<Version>, step: Step, stage: str, next: Option<Version>) -> Version {
+    let number = Version { major: 0, minor: 1, patch: 0 }
+    if stable is .Some(version) { number = version.after(step) }
+    // The number never goes below the one of the last prerelease.
+    if last is .Some(version) && !version.is_stable() && version.stable().is_higher(number) { number = version.stable() }
+    if next is .Some(version) { number = version.clone() }
+    if stage.is_empty() { return number }
+    let count: u64 = 1
+    if last is .Some(version) && version.stable() == number {
+        let (old_stage, old_count) = version.stage()
+        if old_stage == stage { count = old_count + 1 }
+    }
+    Version { pre: "${stage}.${count}", ..number }
+}
+
+priv fn look_ahead(
+    config: Config,
+    package: u64,
+    repository: Repository,
+    positions: Map<str, u64>,
+    past: [Vec<Done>],
+    notes: [PlacedNote],
+    planned: [Outlook],
+) -> Outlook fails { Problem } {
+    let unit = config.packages[package]
+    let last: Option<Version> = .None
+    let stable: Option<Version> = .None
+    let from = first_commit(unit, repository.commits)?
+    let stable_from = from
+    let last_at: Option<u64> = .None
+    let stable_at: Option<u64> = .None
+    let headings = read_headings(repository.changelogs[package])
+    if !headings.is_empty() && !has_version(past[package], headings[0].version) {
+        let top = headings[0].version.clone()
+        fail about(unit, "${top} is in ${unit.changelog}, but there's no tag ${unit.tag_of(top)} on main. If it exists, get it with `git fetch --tags`")
+    }
+    for done in past[package] {
+        let start = start_after(done, headings, positions, unit)?
+        if last is .None || last is .Some(version) && done.version.is_higher(version) {
+            last = .Some(done.version.clone())
+            last_at = .Some(done.at)
+            from = start
+        }
+        if done.version.is_stable() && (stable is .None || stable is .Some(version) && done.version.is_higher(version)) {
+            stable = .Some(done.version.clone())
+            stable_at = .Some(done.at)
+            stable_from = start
+        }
+    }
+    let done = if stable.is_some() { stable_from } else { 0 }
+
+    let changes = read_changes(config, package, repository.commits, notes, from)
+    let updates = find_updates(config, package, past, planned, from, last_at)
+    let step = if updates.is_empty() { changes.step } else { changes.step.larger(.Patch) }
+    let leaves_stage = last is .Some(version) && !version.is_stable() && version.stage().0 != unit.stage
+    if step == .Stay && !leaves_stage && unit.next.is_none() {
+        return Outlook { package, release: .None, waits_for: "", unread: changes.unread.clone(), done }
+    }
+
+    let all = read_changes(config, package, repository.commits, notes, stable_from)
+    let all_updates = find_updates(config, package, past, planned, stable_from, stable_at)
+    let all_step = if all_updates.is_empty() { all.step } else { all.step.larger(.Patch) }
+    let version = next_version(last, stable, all_step, unit.stage, unit.next)
+    let is_stable = version.is_stable()
+    if last is .Some(old) && !version.is_higher(old) {
+        fail about(unit, "the next version would be ${version}, which isn't higher than ${old}. Change `prerelease` or set `next`")
+    }
+    let tag = unit.tag_of(version)
+    for other in repository.tags {
+        if other.name == tag { fail about(unit, "the next version would be ${version}, but there's a tag ${tag} outside the history of main") }
+    }
+
+    let behind: Vec<str> = []
+    if config.separate {
+        for name in unit.depends {
+            let .Some(at) = find_unit(config, name) else { continue }
+            if is_stable && newest(past[at]) is .Some(version) && !version.is_stable() {
+                return Outlook { package, release: .None, waits_for: name.clone(), unread: changes.unread.clone(), done }
+            }
+            for outlook in planned {
+                if outlook.package == at && (outlook.release.is_some() || !outlook.waits_for.is_empty()) { behind.push(name.clone()) }
+            }
+        }
+    }
+
+    let listed = if is_stable { all } else { changes }
+    let since = if is_stable { stable.clone() } else { last.clone() }
+    let release = Release {
+        version,
+        tag,
+        previous: last,
+        previous_stable: stable,
+        since: if since is .Some(old) { unit.tag_of(old) } else { "" },
+        read: repository.commits[repository.commits.len() - 1].hash.clone(),
+        items: listed.items.clone(),
+        updates: if is_stable { all_updates } else { updates },
+        behind,
+    }
+    Outlook { package, release: .Some(release), waits_for: "", unread: listed.unread.clone(), done }
+}
+
+/// The releases of a package in the history of `main`. Tags elsewhere don't count.
+priv fn releases_of(unit: Unit, tags: [Tag], positions: Map<str, u64>) -> Vec<Done> {
+    let out: Vec<Done> = []
+    for tag in tags {
+        if unit.version_of(tag.name) is .Some(version) && positions.lookup(tag.commit) is .Some(at) {
+            out.push(Done { version: version.clone(), at })
+        }
+    }
+    out
+}
+
+/// The first commit to read if there's no release yet.
+priv fn first_commit(unit: Unit, commits: [Commit]) -> u64 fails { Problem } {
+    if unit.since.is_empty() { return 0 }
+    for i in 0..commits.len() {
+        if commits[i].hash.starts_with(unit.since) { return i }
+    }
+    fail about(unit, "`since` in birgus.toml is ${unit.since}, which isn't a commit on main")
+}
+
+/// The first commit after a release. The hidden comment knows it best, because a commit can land while the release pull
+/// request is open. Older entries don't have one, so there it's the commit after the tag.
+priv fn start_after(done: Done, headings: [Heading], positions: Map<str, u64>, unit: Unit) -> u64 fails { Problem } {
+    for heading in headings {
+        if heading.version != done.version || heading.read.is_empty() { continue }
+        let .Some(at) = positions.lookup(heading.read) else {
+            fail about(unit, "the changelog says that ${done.version} has everything up to ${heading.read}, which isn't a commit on main")
+        }
+        return at + 1
+    }
+    done.at + 1
+}
+
+/// The new versions of the packages that this one depends on. `own` is its own last release, which already lists the
+/// versions that were released together with it. The first release lists none.
+priv fn find_updates(
+    config: Config,
+    package: u64,
+    past: [Vec<Done>],
+    planned: [Outlook],
+    from: u64,
+    own: Option<u64>,
+) -> Vec<Update> {
+    let out: Vec<Update> = []
+    let .Some(own_at) = own else { return out }
+    for name in config.packages[package].depends {
+        let .Some(other) = find_unit(config, name) else { continue }
+        let found: Option<Version> = .None
+        if !config.separate {
+            for outlook in planned {
+                if outlook.package == other && outlook.release is .Some(release) { found = .Some(release.version.clone()) }
+            }
+        }
+        if found is .None { found = newest([done.clone() for done in past[other] if done.at >= from && done.at != own_at]) }
+        if found is .Some(version) { out.push(Update { name: name.clone(), version: version.clone() }) }
+    }
+    out
+}
+
+priv fn has_version(past: [Done], version: Version) -> bool {
+    for done in past {
+        if done.version == version { return true }
+    }
+    false
+}
+
+priv fn newest(past: [Done]) -> Option<Version> {
+    let best: Option<Version> = .None
+    for done in past {
+        if best is .None || best is .Some(version) && done.version.is_higher(version) { best = .Some(done.version.clone()) }
+    }
+    best
+}
+
+priv fn about(unit: Unit, text: str) -> Problem {
+    if unit.name.is_empty() { Problem { text: text.clone() } } else { Problem { text: "${unit.name}: ${text}" } }
+}

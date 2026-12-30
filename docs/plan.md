@@ -111,11 +111,13 @@ It only counts a pull request as the release pull request if the branch is `birg
 
 Birgus reads `main` from the last release of each package. We squash, so each commit is one pull request and its title.
 
-Under each changelog heading, Birgus writes a hidden comment with the last commit it read. The next release starts there, not at the tag. Otherwise a commit that lands just before you merge an outdated release pull request would be missing from every changelog. Older entries have no comment, so there it starts at the tag.
+Under each changelog heading, Birgus writes a hidden comment with the last commit it read. The next release starts there, not at the tag. Otherwise a commit that lands just before you merge an outdated release pull request would be missing from every changelog. Older entries have no comment, so there it starts at the tag. The comment is on the line right after the heading and looks like `<!-- birgus: <commit> -->`.
 
-**The first version** is 0.1.0, or 0.1.0-beta.1 with a stage, unless `next` says otherwise. Without a tag there's no old version yet, so Birgus replaces whichever version is in the matching text.
+The last release is the highest version with a tag on `main`. Birgus stops when a changelog's top version has no tag there, or when the tag for the next version exists somewhere else.
 
-**Which package.** The changed files decide, not the scope. A commit that touches two packages counts for both.
+**The first version** is 0.1.0, or 0.1.0-beta.1 with a stage, unless `next` says otherwise. It needs a commit that makes a release, or `next`. `next` alone is also enough for a release later on. Without a tag there's no old version yet, so Birgus replaces whichever version is in the matching text.
+
+**Which package.** The changed files decide, not the scope. A commit that touches two packages counts for both. Adding a note to `.changes/cli/` counts as touching `cli`.
 
 **Which version.** The same rules as today:
 
@@ -126,9 +128,11 @@ Under each changelog heading, Birgus writes a hidden comment with the last commi
 | `fix`, `perf` | patch | patch |
 | anything else | no release on its own | no release on its own |
 
-**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease.
+**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies.
 
-**Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. That's new, because today a revert never makes a release.
+**Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. The line is `revert "check folders"`. release-please is different here: it lists each revert under "Reverts", keeps the line of the original too, and counts both.
+
+The title in a revert may end with the number of the pull request, such as `revert: feat: check folders (#15)`. Without a number, the last pull request with that title is the one. A revert of a revert brings the original back.
 
 ## Prereleases
 
@@ -168,7 +172,7 @@ The order is breaking changes, features, fixes, performance. Old release-please 
 
 A note is a file such as `.changes/folders.md`. Its text goes under the entry of the pull request that added it. Notes are files because our squash commits leave out the pull request's description.
 
-With several packages, `.changes/cli/folders.md` is only for `cli`. If the first line of a note is a title, such as `fix(cli): accept long paths`, it replaces the pull request's title for that package. That covers a pull request that's a feature for one package and a fix for another.
+With several packages, `.changes/cli/folders.md` is only for `cli`. If the first line of a note is a title, such as `fix(cli): accept long paths`, it replaces the pull request's title for that package. A title in the package's own folder wins over one in `.changes`. That covers a pull request that's a feature for one package and a fix for another.
 
 A note is deleted once every package it's for has had a stable release with it. Prereleases leave notes alone, because the stable release needs them again. If you merge two release pull requests so quickly that neither deletes a shared note, the next one does. The note isn't listed twice.
 

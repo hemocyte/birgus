@@ -1,0 +1,107 @@
+namespace birgus
+
+/// Runs `birgus check` with some variables in the environment, and gives the status and the text.
+priv fn run_check(folder: str, variables: [(str, str)]) -> str needs { std.sys.Process, std.sys.Fs } fails { std.Malformed } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from_in(.Exact, variables)?) } {
+        let said = answer(["check"], folder)
+        "${said.status} ${said.text}"
+    }
+}
+
+priv const SIMPLE: str = "[[files]]\npath = 'version'\ntext = 'v {version}'\n"
+
+test "check in a workflow" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, SIMPLE)?
+        put(folder, "version", "v 0.0.0")?
+        commit(folder, "feat: a")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.0" }
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "--create", "fix/it"])?
+        merge(folder, "wip", "b")?
+
+        // On somebody's computer there's no title to check.
+        assert run_check(folder, [])? == "0 ok\n"
+        assert run_check(folder, [("BIRGUS_TITLE", "fix: b")])? == "0 ok\n"
+        assert run_check(folder, [("BIRGUS_TITLE", "")])?.starts_with("1 error: the title `` isn't")
+        assert run_check(folder, [("GITHUB_EVENT_NAME", "pull_request")])? == "1 error: BIRGUS_TITLE has to be the title of the pull request\n"
+        assert run_check(folder, [("GITHUB_ACTIONS", "true"), ("BIRGUS_TITLE", "a\n::warning::100%")])?.starts_with(
+            "1 ::error::the title `a%0A::warning::100%25` isn't a conventional commit.")
+        assert run_check(folder, [("GITHUB_BASE_REF", "other")])?.starts_with("1 error: there's no branch origin/other.")
+
+        // The title and the files are both wrong.
+        put(folder, "version", "v 0.2.0")?
+        assert run_check(folder, [("BIRGUS_TITLE", "b")])?.ends_with("\nerror: version doesn't have `v 0.1.0`\n")
+        put(folder, "birgus.toml", "nxt = '1.0.0'")?
+        assert run_check(folder, [])? == "1 error: birgus.toml: there's no key `nxt`\n"
+    }
+}
+
+test "check on the merge commit that GitHub makes" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, "[packages.cli]\npaths = ['cli/**']")?
+        merge(folder, "feat: a", "cli/a")?
+        run_git(folder, ["switch", "--quiet", "--create", "side"])?
+        merge(folder, "one", "docs/b")?
+        merge(folder, "two", "docs/c")?
+        run_git(folder, ["switch", "--quiet", "main"])?
+        merge(folder, "fix: c", "cli/c")?
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "--detach"])?
+        run_git(folder, ["merge", "--quiet", "--no-ff", "--message", "Merge side into main", "side"])?
+        run_git(folder, ["tag", "merged"])?
+        // `main` can go on while the check runs.
+        run_git(folder, ["switch", "--quiet", "main"])?
+        merge(folder, "fix: d", "cli/d")?
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "--detach", "merged"])?
+        // Only the files of the pull request count, so it doesn't touch `cli`.
+        assert run_check(folder, [("BIRGUS_TITLE", "fix: docs"), ("GITHUB_BASE_REF", "main")])? ==
+            "0 warning: no package has the files that this changes, so `fix: docs` will never be released\n"
+    }
+}
+
+test "a branch from before the last release" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, SIMPLE)?
+        put(folder, "version", "v 0.0.0")?
+        commit(folder, "feat: a")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.0" }
+        run_git(folder, ["branch", "old"])?
+        merge(folder, "fix: b", "b")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.1" }
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "old"])?
+        merge(folder, "wip", "c")?
+        assert run_check(folder, [("BIRGUS_TITLE", "fix: c")])? == "0 ok\n"
+    }
+}
+
+test "a fork can't pretend to be the release pull request" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, SIMPLE)?
+        put(folder, "version", "v 0.0.0")?
+        commit(folder, "feat: a")?
+        run_git(folder, ["switch", "--quiet", "--create", "birgus/release"])?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.0" }
+        run_git(folder, ["tag", "--delete", "v0.1.0"])?
+        let variables = [("BIRGUS_TITLE", "chore: release 0.1.0"), ("GITHUB_HEAD_REF", "birgus/release"), ("GITHUB_REPOSITORY", "hemocyte/example")]
+        assert run_check(folder, [variables[0].clone(), variables[1].clone(), variables[2].clone(), ("BIRGUS_HEAD_REPOSITORY", "hemocyte/example")])? == "0 ok\n"
+        let refused = "1 error: CHANGELOG.md: only the release pull request changes the version at the top, which was nothing and is 0.1.0 now\n"
+        assert run_check(folder, [variables[0].clone(), variables[1].clone(), variables[2].clone(), ("BIRGUS_HEAD_REPOSITORY", "someone/example")])? == refused
+        assert run_check(folder, variables)? == refused
+        assert run_check(folder, variables[..2])? == refused
+    }
+}

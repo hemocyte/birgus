@@ -1,0 +1,138 @@
+/// What `birgus check` says about a pull request.
+namespace release
+
+/// A pull request that isn't merged yet.
+pub struct Proposal {
+    pub config: Config
+    /// The configuration on the branch that it goes to. There's none if it adds the first one.
+    pub base_config: Option<Config>
+    /// The commits of that branch, and then the pull request as the one commit that it becomes. The notes and the
+    /// changelogs are the ones of the pull request.
+    pub repository: Repository
+    /// The changelogs before the pull request, by path.
+    pub base_changelogs: Map<str, str>
+    /// The files with a version in them, and every path in the repository.
+    pub files: Map<str, str>
+    pub paths: Vec<str>
+    /// Whether the last commit has the title of a pull request.
+    pub has_title: bool
+    /// Its branch, or empty if it comes from a fork.
+    pub branch: str
+}
+
+@derive(Eq, Show)
+pub struct Finding {
+    pub text: str
+    /// Whether it's only a warning.
+    pub warning: bool
+}
+
+pub const RELEASE_BRANCH: str = "birgus/release"
+
+/// The branch of a release pull request.
+pub fn release_branch(config: Config, package: u64) -> str {
+    if config.separate { "${RELEASE_BRANCH}-${config.packages[package].name}" } else { RELEASE_BRANCH.clone() }
+}
+
+/// Checks a title, and says what's wrong with it.
+pub fn check_title(title: str) -> Option<Problem> {
+    if read_title(title).is_some() { return .None }
+    .Some(Problem {
+        text: "the title `${title}` isn't a conventional commit. It has to start with one of these, then a colon and one space: ${std.text.join(TYPES.to_vec(), ", ")}. For example `fix: accept long paths`, or `feat(cli)!: drop the old format` for a breaking change",
+    })
+}
+
+pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
+    let out: Vec<Finding> = []
+    let config = proposal.config
+    let repository = proposal.repository
+    let head = repository.commits.len() - 1
+    let known = repository.clone()
+    for package in 0..config.packages.len() {
+        let unit = config.packages[package]
+        for path in unit.paths {
+            if !path.starts_with("!") && !any_path(path, proposal.paths) { out.push(failure("birgus.toml: no file matches `${path}`")) }
+        }
+        let headings = read_headings(repository.changelogs[package])
+        let released = [version.clone() for tag in repository.tags if unit.version_of(tag.name) is .Some(version)]
+        let top: Option<Version> = if headings.is_empty() { .None } else { .Some(headings[0].version.clone()) }
+        let is_tagged = top is .Some(version) && released.contains(version)
+        if proposal.branch != release_branch(config, package) {
+            let before = top_version(proposal.base_changelogs.lookup(unit.changelog) ?? "")
+            // A changelog can be new to Birgus, if its versions are released already.
+            if top != before && !(before.is_none() && is_tagged) {
+                out.push(failure("${unit.changelog}: only the release pull request changes the version at the top, which was ${show_version(before)} and is ${show_version(top)} now"))
+            } else if top is .Some(version) && !is_tagged && !waits_for_tag(proposal, unit) {
+                out.push(failure("${unit.changelog} has ${version} at the top, but there's no tag ${unit.tag_of(version)}. Birgus would release that version after the merge"))
+            }
+        }
+        // The release of the top version can still be on its way, so the plan below takes it for released.
+        if top is .Some(version) { known.tags.push(Tag { name: unit.tag_of(version), commit: repository.commits[head].hash.clone() }) }
+        for heading in headings { released.push(heading.version.clone()) }
+        let last = highest(released)
+        let stable = highest([version.clone() for version in released if version.is_stable()])
+        for problem in check_files(unit, proposal.files, last, stable) { out.push(failure(problem.text)) }
+    }
+
+    let placed = place_notes(config, repository.commits, repository.notes)?
+    for i in 0..placed.len() {
+        if placed[i].title.is_none() { continue }
+        for j in 0..i {
+            if placed[j].title.is_none() || placed[j].only != placed[i].only || placed[j].commit != placed[i].commit { continue }
+            if placed[i].commit is .Some(at) && at != head { continue }
+            out.push(failure("${placed[j].path} and ${placed[i].path} both have a title, but a pull request has one for each package"))
+        }
+    }
+    if !out.is_empty() { return out }
+    make_plan(config, known)?
+    if !proposal.has_title { return out }
+
+    let commit = repository.commits[head]
+    let counts = false
+    for package in 0..config.packages.len() {
+        if counts_for(config, package, commit) { counts = true }
+    }
+    if !counts && read_title(commit.subject) is .Some(title) && title.step() != .Stay {
+        out.push(Finding { text: "no package has the files that this changes, so `${commit.subject}` will never be released", warning: true })
+    }
+    let own = Repository {
+        commits: repository.commits.clone(),
+        tags: [],
+        notes: [note.clone() for note in repository.notes if commit.added.contains(note.path)],
+        changelogs: [],
+    }
+    for problem in idle_notes(config, own)? { out.push(Finding { text: problem.text.clone(), warning: true }) }
+    out
+}
+
+/// Whether the top version already had no tag before the pull request. Then its release is on the way.
+priv fn waits_for_tag(proposal: Proposal, unit: Unit) -> bool {
+    let .Some(config) = proposal.base_config else { return false }
+    let .Some(at) = find_unit(config, unit.name) else { return false }
+    let old = config.packages[at]
+    old.tag == unit.tag && old.changelog == unit.changelog
+}
+
+priv fn any_path(pattern: str, paths: [str]) -> bool {
+    for path in paths {
+        if matches(pattern, path) { return true }
+    }
+    false
+}
+
+priv fn top_version(changelog: str) -> Option<Version> {
+    let headings = read_headings(changelog)
+    if headings.is_empty() { .None } else { .Some(headings[0].version.clone()) }
+}
+
+priv fn show_version(version: Option<Version>) -> str { if version is .Some(found) { std.text.show(found) } else { "nothing" } }
+
+priv fn highest(versions: [Version]) -> Option<Version> {
+    let best: Option<Version> = .None
+    for version in versions {
+        if best is .None || best is .Some(other) && version.is_higher(other) { best = .Some(version.clone()) }
+    }
+    best
+}
+
+priv fn failure(text: str) -> Finding { Finding { text: text.clone(), warning: false } }

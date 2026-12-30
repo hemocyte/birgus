@@ -6,8 +6,11 @@ release pull request up to date, and makes the tags and GitHub releases when tha
 **It isn't ready to use.** There's no release yet, and it can't open pull requests or make tags. [docs/plan.md](docs/plan.md)
 has what it will do, and in which order it gets built.
 
-`birgus preview` works already. In a repository with a [`birgus.toml`](docs/plan.md#configuration), it prints the next
-versions, the entries for the changelogs and every line that would change. It changes nothing.
+Two commands work already, in a repository with a [`birgus.toml`](docs/plan.md#configuration). Neither changes anything:
+
+- `birgus preview` prints the next versions, the entries for the changelogs and every line that would change.
+- `birgus check` checks `birgus.toml` and the versions in the files, and the title of a pull request if it's in
+  `BIRGUS_TITLE`.
 
 Birgus is named after the coconut crab, a hermit crab that starts in a borrowed shell and later leaves it.
 

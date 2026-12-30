@@ -102,10 +102,16 @@ It also fails when:
 
 - `birgus.toml` has a mistake, or a file no longer has its version text
 - a pull request changes the top version in a changelog, unless it's the release pull request for that package
-- a note names a package that doesn't exist
-- it adds `birgus.toml` or a package while the changelog's top version has no tag, because Birgus would release that version
+- a note names a package that doesn't exist, or two notes have a title for the same package
+- `paths` has a pattern that matches no file
+- Birgus would refuse the next version, for example because `next` isn't higher than the last one
+- it adds `birgus.toml` or a package while the changelog's top version has no tag, because Birgus would release that version. The same goes for a change of `tag` or `changelog`
 
-It warns, without failing, when a `feat` or `fix` touches no package, because that change would never be released.
+Just after a release pull request is merged, its version has no tag yet. That's no reason to fail another pull request.
+
+It warns, without failing, when a `feat`, `fix`, `perf` or breaking change touches no package, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
+
+It looks at the pull request as the one commit that it becomes: everything that's different since the branches split. The action gives it the rest in environment variables: `BIRGUS_TITLE` has the title, and `BIRGUS_HEAD_REPOSITORY` the repository that the branch is in. GitHub sets the others itself. On your own computer there's no title, so it checks everything else.
 
 It only counts a pull request as the release pull request if the branch is `birgus/release`, or `birgus/release-cli` for a separate one, in the same repository. A fork can't pass by using that name.
 
@@ -183,7 +189,7 @@ With several packages, `.changes/cli/folders.md` is only for `cli`. If the first
 
 A note is deleted once every package it's for has had a stable release with it. Prereleases leave notes alone, because the stable release needs them again. If you merge two release pull requests so quickly that neither deletes a shared note, the next one does. The note isn't listed twice.
 
-Titles that Birgus can't read are listed in the release pull request, so nothing disappears silently. So are notes that aren't under any entry, such as one that came with a `docs` change. A title in the note gives it an entry.
+Titles that Birgus can't read are listed in the release pull request, so nothing disappears silently. So are notes that aren't under any entry, such as one that came with a `docs` change. A title in the note gives it an entry. Without one, the next stable release deletes the note, and its text is in no changelog.
 
 ## The release
 

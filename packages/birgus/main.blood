@@ -5,6 +5,7 @@ priv const VERSION: str = "0.1.0" // x-release-please-version
 
 priv const HELP: str = "usage: birgus <command>
 
+  check      check a pull request: its title, birgus.toml, and the versions in the files
   preview    print the next versions and changelogs, and change nothing
   --version  print the version of Birgus
   --help     print this
@@ -30,6 +31,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 priv fn answer(args: Vec<str>, folder: str) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     if args.len() != 1 { return Answer { text: HELP, status: 2 } }
     match args[0] {
+        "check" => {
+            let findings = check(folder)
+            let status: u8 = 0
+            for finding in findings {
+                if !finding.warning { status = 1 }
+            }
+            Answer { text: show_findings(findings, std.sys.Env.var("GITHUB_ACTIONS") == .Some("true")), status }
+        }
         "preview" => {
             let text = try { preview(load(folder)?)? } catch { release.Problem { text } => return Answer { text: "birgus: ${plain(text)}\n", status: 1 } }
             Answer { text }

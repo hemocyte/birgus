@@ -1,0 +1,104 @@
+/// `birgus check`: whether a pull request would leave the next release in order.
+namespace birgus
+
+/// Checks the repository that a folder is in. In a workflow, the environment has the details of the pull request.
+priv fn check(folder: str) -> Vec<release.Finding> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let out: Vec<release.Finding> = []
+    let title = std.sys.Env.var("BIRGUS_TITLE")
+    if title is .Some(text) {
+        if release.check_title(text) is .Some(problem) { out.push(release.Finding { text: problem.text.clone(), warning: false }) }
+    } else if (std.sys.Env.var("GITHUB_EVENT_NAME") ?? "").starts_with("pull_request") {
+        out.push(release.Finding { text: "BIRGUS_TITLE has to be the title of the pull request", warning: false })
+    }
+    let found: Vec<release.Finding> = try { release.check_proposal(read_proposal(folder, title)?)? } catch {
+        release.Problem { text } => [release.Finding { text: text.clone(), warning: false }]
+    }
+    for finding in found { out.push(finding.clone()) }
+    out
+}
+
+priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let root = find_root(folder)?
+    let loaded = load(folder)?
+    let base = find_base(root)?
+    let commits = read_history(root, base)?.commits
+    // A release from after the branches split has a tag too, but the files here don't have its version.
+    let known = Set.new<str>()
+    for commit in commits { known.insert(commit.hash.clone()) }
+    let tags = [tag.clone() for tag in loaded.repository.tags if known.contains(tag.commit)]
+    let commit = read_difference(root, base)?
+    if title is .Some(text) { commit.subject = text.clone() }
+    commits.push(commit)
+    // A configuration that nobody could read before counts as none.
+    let base_config: Option<release.Config> = .None
+    if read_old(root, base, release.CONFIG)? is .Some(text) { base_config = (try release.read_config(text)).ok() }
+    let base_changelogs = Map.new<str, str>()
+    for unit in loaded.config.packages {
+        if read_old(root, base, unit.changelog)? is .Some(text) { base_changelogs.insert(unit.changelog.clone(), text.clone()) }
+    }
+    release.Proposal {
+        repository: release.Repository { commits, tags, ..loaded.repository.clone() },
+        config: loaded.config.clone(),
+        base_config,
+        base_changelogs,
+        files: loaded.files.clone(),
+        paths: loaded.paths.clone(),
+        has_title: title.is_some(),
+        branch: find_branch(),
+    }
+}
+
+/// The branch of the pull request, or empty if it's in another repository. Otherwise a fork could call its branch
+/// `birgus/release`.
+priv fn find_branch() -> str needs { std.sys.Env } {
+    let here = std.sys.Env.var("GITHUB_REPOSITORY") ?? ""
+    if here.is_empty() || std.sys.Env.var("BIRGUS_HEAD_REPOSITORY") != .Some(here) { return "" }
+    std.sys.Env.var("GITHUB_HEAD_REF") ?? ""
+}
+
+/// The commit on the branch that the pull request goes to.
+priv fn find_base(root: str) -> str needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
+    let wanted = std.sys.Env.var_non_empty("GITHUB_BASE_REF")
+    let names: Vec<str> = if wanted is .Some(name) { ["refs/remotes/origin/${name}"] } else { ["refs/remotes/origin/main", "refs/heads/main"] }
+    for name in names {
+        if git(root, ["for-each-ref", "--format=%(refname)", name.clone()])?.trim() == name {
+            return git(root, ["merge-base", "HEAD", name.clone()])?.trim().clone()
+        }
+    }
+    if wanted is .Some(name) { fail release.Problem { text: "there's no branch origin/${name}. Use `fetch-depth: 0` for the checkout" } }
+    git(root, ["rev-parse", "HEAD"])?.trim().clone()
+}
+
+/// Everything that the working folder has changed since a commit, as one commit.
+priv fn read_difference(root: str, base: str) -> release.Commit needs { std.sys.Process } fails { release.Problem } {
+    let commit = release.Commit { hash: "the pull request", subject: "" }
+    let parts = git(root, ["diff", "--name-status", "-z", "--no-renames", "--no-relative", "--no-ext-diff", "--no-color", base.clone(), "--"])?.split("\0")
+    let at: u64 = 0
+    while at + 1 < parts.len() {
+        if parts[at] == "A" { commit.added.push(parts[at + 1].clone()) }
+        commit.files.push(parts[at + 1].clone())
+        at = at + 2
+    }
+    commit
+}
+
+/// A file as it was in a commit, or nothing if it wasn't there.
+priv fn read_old(root: str, commit: str, path: str) -> Option<str> needs { std.sys.Process } fails { release.Problem } {
+    if git(root, ["ls-tree", "-z", "--full-tree", commit.clone(), "--", path.clone()])?.is_empty() { return .None }
+    .Some(git(root, ["show", "--no-textconv", "${commit}:${path}"])?)
+}
+
+/// Shows what `check` found. A workflow on GitHub puts errors and warnings on the page of its run.
+priv fn show_findings(findings: [release.Finding], in_actions: bool) -> str {
+    let out = ""
+    for finding in findings {
+        let kind = if finding.warning { "warning" } else { "error" }
+        let text = plain(finding.text)
+        if in_actions {
+            out.push("::${kind}::${text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")}\n")
+        } else {
+            out.push("${kind}: ${text}\n")
+        }
+    }
+    if out.is_empty() { "ok\n" } else { out }
+}

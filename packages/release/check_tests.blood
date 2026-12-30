@@ -1,0 +1,141 @@
+namespace release
+
+/// Checks a pull request, which is the last of the lines. `change` can turn it into another one. The texts of the
+/// changelogs are the same before and after it, unless `change` changes them.
+priv fn found(config: str, lines: str, changelogs: [str], change: |mut Proposal| -> ()) -> str fails { Problem } {
+    let read = read_config(config)?
+    let repository = history(lines)
+    let before = Map.new<str, str>()
+    for i in 0..read.packages.len() {
+        repository.changelogs[i] = changelogs[i].clone()
+        before.insert(read.packages[i].changelog.clone(), changelogs[i].clone())
+    }
+    let proposal = Proposal {
+        base_config: .Some(read.clone()),
+        base_changelogs: before,
+        files: Map.new<str, str>(),
+        paths: ["a", "core/a", "cli/a"],
+        has_title: true,
+        branch: "fix/it",
+        config: read,
+        repository,
+    }
+    change(mut proposal)
+    let out = ["${if finding.warning { "warning: " } else { "" }}${finding.text}" for finding in check_proposal(proposal)?]
+    std.text.join(out, " / ")
+}
+
+priv const START: str = "feat: a\ntag v0.1.0\n"
+priv const OLD: str = "## 0.1.0\n"
+
+priv fn nothing(mut _proposal: Proposal) {}
+
+test "a pull request that's fine" {
+    assert found("", "${START}fix: b", [OLD], nothing)? == ""
+    assert found("", "feat: a\nfix: b", [""], nothing)? == ""
+    assert found(TWO, "fix: b | cli/b", ["", ""], nothing)? == ""
+}
+
+priv fn with(text: str) -> str fails { Problem } {
+    let config = "[[files]]\npath = 'a'\ntext = 'v={version}'"
+    found(config, "${START}fix: b", [OLD], |mut proposal: Proposal| { proposal.files.insert("a", text.clone()) })?
+}
+
+test "a version text that's gone" {
+    assert with("v=0.1.0")? == ""
+    assert with("v=0.1.1")? == "a doesn't have `v=0.1.0`"
+}
+
+/// Puts a version at the top of the changelog.
+priv fn release_it(mut proposal: Proposal) { proposal.repository.changelogs[0] = "## 0.1.1\n## 0.1.0\n" }
+
+test "a stable file has the last stable version" {
+    let config = "prerelease = 'beta'\n[[files]]\npath = 'a'\ntext = 'v={version}'\n[[files]]\npath = 'b'\ntext = 'v={version}'\nstable = true"
+    assert found(config, "${START}feat: b\ntag v0.2.0-beta.1\nfix: c", ["## 0.2.0-beta.1\n## 0.1.0\n"], |mut proposal: Proposal| {
+        proposal.files.insert("a", "v=0.2.0-beta.1")
+        proposal.files.insert("b", "v=0.1.0")
+    })? == ""
+}
+
+test "only a release pull request changes the version at the top" {
+    let title = "${START}chore: release 0.1.1"
+    assert found("", title, [OLD], release_it)? ==
+        "CHANGELOG.md: only the release pull request changes the version at the top, which was 0.1.0 and is 0.1.1 now"
+    assert found("", title, [OLD], |mut proposal: Proposal| {
+        release_it(mut proposal)
+        proposal.branch = "birgus/release"
+    })? == ""
+    assert found("", title, [OLD], |mut proposal: Proposal| { proposal.repository.changelogs[0] = "" })?.contains("was 0.1.0 and is nothing now")
+}
+
+priv fn on(branch: str) -> str fails { Problem } {
+    found(separate(TWO), "${RELEASED}chore: release", ["## 1.0.0\n", "## 1.0.0\n"], |mut proposal: Proposal| {
+        proposal.repository.changelogs[1] = "## 1.0.1\n## 1.0.0\n"
+        proposal.branch = branch.clone()
+    })?
+}
+
+test "a separate release pull request is only for its own package" {
+    assert on("birgus/release-cli")? == ""
+    for branch in ["birgus/release-core", "birgus/release", ""] { assert on(branch)?.starts_with("cli/CHANGELOG.md: only the release pull request") }
+}
+
+test "a release that's still on its way" {
+    // The release pull request is merged, but the tag isn't there yet.
+    let lines = "${START}chore: release 0.1.1\nfix: b"
+    assert found("", lines, ["## 0.1.1\n## 0.1.0\n"], nothing)? == ""
+    let wanted = "CHANGELOG.md has 0.1.1 at the top, but there's no tag v0.1.1. Birgus would release that version after the merge"
+    assert found("", lines, ["## 0.1.1\n## 0.1.0\n"], |mut proposal: Proposal| { proposal.base_config = .None })? == wanted
+    assert found("tag = 'x{version}'", "${START}fix: b", [OLD], |mut proposal: Proposal| {
+        proposal.base_config = (try read_config("")).ok()
+    })? == "CHANGELOG.md has 0.1.0 at the top, but there's no tag x0.1.0. Birgus would release that version after the merge"
+}
+
+priv fn adopt(mut proposal: Proposal) {
+    proposal.base_config = .None
+    proposal.base_changelogs = Map.new<str, str>()
+}
+
+test "a changelog that Birgus didn't know before" {
+    assert found("", "${START}chore: b", [OLD], adopt)? == ""
+    assert found("", "feat: a\nchore: b", [OLD], adopt)?.starts_with("CHANGELOG.md: only the release pull request changes")
+}
+
+test "paths without files" {
+    assert found("paths = ['a', 'b/**', '!c']", "fix: a", [""], nothing)? == "birgus.toml: no file matches `b/**`"
+}
+
+test "a next version that Birgus would refuse" {
+    let refused = try { found("next = '0.1.0'", "${START}fix: b", [OLD], nothing)? } catch { problem => problem.text.clone() }
+    assert refused == "the next version would be 0.1.0, which isn't higher than 0.1.0. Change `prerelease` or set `next`"
+}
+
+test "changes that will never be released" {
+    assert found(TWO, "fix: b | docs/b", ["", ""], nothing)? ==
+        "warning: no package has the files that this changes, so `fix: b` will never be released"
+    assert found(TWO, "docs: b | docs/b", ["", ""], nothing)? == ""
+    assert found(TWO, "fix: b | docs/b", ["", ""], |mut proposal: Proposal| { proposal.has_title = false })? == ""
+}
+
+priv fn put(lines: str, notes: [(str, str)]) -> str fails { Problem } {
+    found(TWO, lines, ["", ""], |mut proposal: Proposal| {
+        for (path, text) in notes { proposal.repository.notes.push(note(path, text)) }
+    })?
+}
+
+test "notes" {
+    assert put("fix: b | cli/b +.changes/b.md", [(".changes/b.md", "More.")])? == ""
+    assert put("docs: b | cli/b +.changes/b.md", [(".changes/b.md", "More.")])?.starts_with("warning: .changes/b.md isn't under any entry")
+    // Not the fault of this pull request.
+    assert put("docs: b | cli/b +.changes/b.md\nfix: c | cli/c", [(".changes/b.md", "More.")])? == ""
+    let old = "fix: b | cli/b +.changes/a.md +.changes/b.md\nfix: c | cli/c"
+    assert put(old, [(".changes/a.md", "fix: x"), (".changes/b.md", "fix: y")])? == ""
+    let two = "fix: b | cli/b core/b +.changes/cli/a.md +.changes/cli/b.md +.changes/core/a.md"
+    assert put(two, [(".changes/cli/a.md", "fix: x"), (".changes/cli/b.md", "fix: y"), (".changes/core/a.md", "fix: z")])? ==
+        ".changes/cli/a.md and .changes/cli/b.md both have a title, but a pull request has one for each package"
+}
+
+test "a title that's wrong" {
+    assert check_title("fix: a") is .None
+    if check_title("Fix a") is .Some(problem) { assert problem.text.starts_with("the title `Fix a` isn't a conventional commit.") } else { assert false }
+}

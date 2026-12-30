@@ -1,0 +1,10 @@
+namespace release
+
+test "notes that aren't under an entry" {
+    let repository = history("feat: a | a +.changes/a.md\ndocs: b | b +.changes/b.md\ndocs: c | c +.changes/c.md")
+    repository.notes = [note(".changes/a.md", "x"), note(".changes/b.md", "x"), note(".changes/c.md", "fix: c"), note(".changes/d.md", "x")]
+    assert [problem.text.clone() for problem in idle_notes(read_config("")?, repository)?] == [
+        ".changes/b.md isn't under any entry, because \"docs: b\" isn't in a changelog. Start the note with a title such as `fix: accept long paths`",
+        ".changes/d.md isn't committed yet, so it isn't under an entry",
+    ]
+}

@@ -8,5 +8,6 @@ blood check
 blood lint
 blood test
 scripts/build
+scripts/replay
 scripts/package
 scripts/check-workflows

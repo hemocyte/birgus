@@ -3,32 +3,39 @@ namespace birgus
 
 priv const VERSION: str = "0.1.0" // x-release-please-version
 
-priv const HELP: str = "usage: birgus [--version] [--help]\n"
+priv const HELP: str = "usage: birgus <command>
 
-/// What to print, and whether it's for a mistake in the command line.
+  preview    print the next versions and changelogs, and change nothing
+  --version  print the version of Birgus
+  --help     print this
+"
+
+/// What to print, and the status that the program ends with: 0 if all is well, 1 for a problem in the repository, and 2
+/// for a mistake in the command line.
 @derive(Eq, Show)
 priv struct Answer {
     text: str
-    mistake: bool
+    status: u8 = 0
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let said = answer(std.os.args())
-        if said.mistake {
-            std.sys.Stdio.write_err_bytes(said.text)?
-            return 2
-        }
-        std.sys.Stdio.write_out(said.text)?
-        0
+        let said = answer(std.os.args(), ".")
+        if said.status == 0 { std.sys.Stdio.write_out(said.text)? } else { std.sys.Stdio.write_err_bytes(said.text)? }
+        said.status
     }
 }
 
-priv fn answer(args: Vec<str>) -> Answer {
-    if args.len() != 1 { return Answer { text: HELP, mistake: true } }
+/// Runs a command for the repository that a folder is in.
+priv fn answer(args: Vec<str>, folder: str) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if args.len() != 1 { return Answer { text: HELP, status: 2 } }
     match args[0] {
-        "--version" => Answer { text: "Birgus ${VERSION}\n", mistake: false }
-        "--help" => Answer { text: HELP, mistake: false }
-        _ => Answer { text: HELP, mistake: true }
+        "preview" => {
+            let text = try { preview(load(folder)?)? } catch { release.Problem { text } => return Answer { text: "birgus: ${plain(text)}\n", status: 1 } }
+            Answer { text }
+        }
+        "--version" => Answer { text: "Birgus ${VERSION}\n" }
+        "--help" => Answer { text: HELP }
+        _ => Answer { text: HELP, status: 2 }
     }
 }

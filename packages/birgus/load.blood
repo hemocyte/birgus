@@ -1,0 +1,56 @@
+/// Everything that Birgus knows about a repository, read from its history and its working folder.
+namespace birgus
+
+priv struct Loaded {
+    config: release.Config
+    repository: release.Repository
+    /// Every path in the working folder.
+    paths: Vec<str>
+    /// The texts of the files that can have a version in them.
+    files: Map<str, str>
+    link: str
+    date: str
+}
+
+/// No file with a version in it is this large.
+priv const FILE_LIMIT: u64 = 67108864
+
+priv fn load(folder: str) -> Loaded needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let root = find_root(folder)?
+    let paths = read_paths(root)?
+    let .Some(text) = read_file(root, release.CONFIG)? else { fail release.Problem { text: "there's no birgus.toml in ${root}" } }
+    let config = release.read_config(text)?
+    let history = read_history(root, "HEAD")?
+    let files = Map.new<str, str>()
+    for path in release.files_to_read(config, paths) {
+        if read_file(root, path)? is .Some(text) { files.insert(path.clone(), text.clone()) }
+    }
+    let notes: Vec<release.Note> = []
+    for path in paths {
+        if release.note_package(config, path)?.is_none() { continue }
+        if read_file(root, path)? is .Some(text) { notes.push(release.Note { path: path.clone(), text: text.clone() }) }
+    }
+    Loaded {
+        repository: release.Repository {
+            commits: history.commits,
+            tags: read_tags(root)?,
+            notes,
+            changelogs: [files.lookup(unit.changelog) ?? "" for unit in config.packages],
+        },
+        config,
+        paths,
+        files,
+        link: read_link(root),
+        date: date_of(history.time),
+    }
+}
+
+/// Reads a file, or nothing if somebody deleted it without telling Git.
+priv fn read_file(root: str, path: str) -> Option<str> needs { std.sys.Fs } fails { release.Problem } {
+    let whole = "${root}/${path}"
+    let stat = std.sys.Fs.lstat(whole) catch { std.sys.IoError { kind: .NotFound, .. } => return .None, problem => fail release.Problem { text: "can't read ${path}: ${problem}" } }
+    if stat.kind is .Symlink { fail release.Problem { text: "${path} is a symbolic link, and Birgus doesn't follow those" } }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(whole, FILE_LIMIT) catch { problem => fail release.Problem { text: "can't read ${path}: ${problem}" } }
+    let text = bytes.to_str() catch { std.Malformed { .. } => fail release.Problem { text: "${path} isn't a text in UTF-8" } }
+    .Some(text)
+}

@@ -1,0 +1,86 @@
+/// `birgus preview`: what the release pull requests would look like now.
+namespace birgus
+
+priv fn preview(loaded: Loaded) -> str fails { release.Problem } {
+    let config = loaded.config
+    let plan = release.make_plan(config, loaded.repository)?
+    let out: Vec<str> = []
+    for packages in release.pull_requests(config, plan) {
+        out.push("${release.pull_request_title(config, plan, packages)}\n")
+        for outlook in plan {
+            if packages.contains(outlook.package) && outlook.release is .Some(release) {
+                out.push(show_release(config.packages[outlook.package], release, loaded))
+            }
+        }
+        for change in release.release_changes(config, loaded.repository, plan, packages, loaded.files, loaded.link, loaded.date)? {
+            out.push(show_change(config, change))
+        }
+    }
+    if out.is_empty() { out.push("Nothing to release.\n") }
+    for outlook in plan {
+        let name = config.packages[outlook.package].name
+        if !outlook.waits_for.is_empty() {
+            out.push("${name} waits, because it can only leave its prerelease after ${outlook.waits_for} did.\n")
+        }
+        if !outlook.unread.is_empty() {
+            let titles = ["  ${short(unread.commit)} ${unread.subject}\n" for unread in outlook.unread]
+            let about = if name.is_empty() { "" } else { " for ${name}" }
+            out.push("Birgus can't read these titles, so they aren't in the changelog${about}:\n${std.text.join(titles, "")}")
+        }
+    }
+    let idle = ["${problem.text}.\n" for problem in release.idle_notes(config, loaded.repository)?]
+    if !idle.is_empty() { out.push(std.text.join(idle, "")) }
+    plain(std.text.join(out, "\n"))
+}
+
+priv fn show_release(unit: release.Unit, next: release.Release, loaded: Loaded) -> str {
+    let out = "The tag is ${next.tag}. ${unit.changelog} gets this entry:\n\n${release.write_entry(unit, next, loaded.link, loaded.date)}"
+    for name in next.behind {
+        out.push("\n${name} has changes that aren't released yet. If ${unit.name} needs them, release ${name} first.\n")
+    }
+    out
+}
+
+/// Shows the lines that change, without the entry in the changelog.
+priv fn show_change(config: release.Config, change: release.Change) -> str {
+    let .Some(after) = change.after else { return "${change.path} is deleted.\n" }
+    for unit in config.packages {
+        if unit.changelog == change.path { return if change.before.is_none() { "${change.path} is a new file.\n" } else { "${change.path} changes.\n" } }
+    }
+    let old = (change.before ?? "").split("\n")
+    let new = after.split("\n")
+    let out = ""
+    if old.len() == new.len() {
+        for i in 0..old.len() {
+            if old[i] != new[i] { out.push("${change.path}:${i + 1}\n- ${old[i]}\n+ ${new[i]}\n") }
+        }
+        return out
+    }
+    // A line is gone, which only happens to `next` in birgus.toml.
+    let at: u64 = 0
+    while at < new.len() && old[at] == new[at] { at = at + 1 }
+    for i in at..at + old.len() - new.len() { out.push("${change.path}:${i + 1}\n- ${old[i]}\n") }
+    out
+}
+
+priv fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
+
+/// Shows control characters as `?`, because a title could otherwise change what's on the screen.
+priv fn plain(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let char = std.text.decode_char(text, at)
+        let code: u32 = char.c
+        let next = at + char.len
+        if code < 32 && code != 10 && code != 9 || code >= 127 && code < 160 {
+            out.push(text[from..at])
+            out.push("?")
+            from = next
+        }
+        at = next
+    }
+    out.push(text[from..])
+    out
+}

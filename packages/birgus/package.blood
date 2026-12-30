@@ -3,5 +3,8 @@ Package {
     name: "birgus"
     version: "0.1.0" // x-release-please-version
     entry: "birgus.main"
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "release", source: .Path { path: "../release" }, caps: [] }
+    ]
 }

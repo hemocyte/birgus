@@ -1,0 +1,22 @@
+/// Notes that no changelog will ever have.
+namespace release
+
+/// Says which notes aren't under any entry and why, so that they don't disappear silently.
+pub fn idle_notes(config: Config, repository: Repository) -> Vec<Problem> fails { Problem } {
+    let out: Vec<Problem> = []
+    let placed = place_notes(config, repository.commits, repository.notes)?
+    let listed = Set.new<str>()
+    for package in 0..config.packages.len() {
+        for item in read_changes(config, package, repository.commits, placed, 0).items { listed.insert(item.commit.clone()) }
+    }
+    for note in placed {
+        let .Some(at) = note.commit else {
+            out.push(Problem { text: "${note.path} isn't committed yet, so it isn't under an entry" })
+            continue
+        }
+        if !listed.contains(repository.commits[at].hash) {
+            out.push(Problem { text: "${note.path} isn't under any entry, because \"${repository.commits[at].subject}\" isn't in a changelog. Start the note with a title such as `fix: accept long paths`" })
+        }
+    }
+    out
+}

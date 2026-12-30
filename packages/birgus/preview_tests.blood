@@ -1,0 +1,295 @@
+namespace birgus
+
+/// Runs Git for a test, without the settings of the person who runs it, on 4 January 2027.
+priv fn run_git(folder: str, args: Vec<str>) needs { std.sys.Process } fails { release.Problem, std.sys.IoError } {
+    let all: Vec<str> = [
+        "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid",
+        "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid", "GIT_AUTHOR_DATE=2027-01-04T12:00:00Z",
+        "GIT_COMMITTER_DATE=2027-01-04T12:00:00Z", "git", "-C", folder.clone(),
+    ]
+    for arg in args { all.push(arg.clone()) }
+    let output = std.sys.run_bytes(std.sys.Command { args: move all, ..std.sys.command("env") }, LIMIT)?
+    if output.status != (std.sys.Exit.Code { code: 0 }) { fail release.Problem { text: std.text.from_utf8_lossy(output.stderr) } }
+}
+
+priv fn put(folder: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let whole = "${folder}/${path}"
+    std.sys.Fs.make_dir_all(std.path.parent(whole) ?? folder.clone())?
+    std.sys.write_text(whole, text)?
+}
+
+priv fn commit(folder: str, title: str) needs { std.sys.Process } fails { release.Problem, std.sys.IoError } {
+    run_git(folder, ["add", "--all"])?
+    run_git(folder, ["commit", "--quiet", "--allow-empty", "--message", title.clone()])?
+}
+
+/// Writes a file and commits it, like a merged pull request.
+priv fn merge(folder: str, title: str, path: str) needs { std.sys.Process, std.sys.Fs } fails { release.Problem, std.sys.IoError } {
+    put(folder, path, title)?
+    commit(folder, title)?
+}
+
+/// Merges the release pull request for a package, and gives its title. It makes the changes that `birgus pr` will make.
+priv fn ship(folder: str, package: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem, std.sys.IoError } {
+    let loaded = load(folder)?
+    let config = loaded.config
+    let plan = release.make_plan(config, loaded.repository)?
+    for packages in release.pull_requests(config, plan) {
+        if !packages.contains(package) { continue }
+        for change in release.release_changes(config, loaded.repository, plan, packages, loaded.files, loaded.link, loaded.date)? {
+            if change.after is .Some(text) { put(folder, change.path, text)? } else { std.sys.Fs.remove("${folder}/${change.path}")? }
+        }
+        let title = release.pull_request_title(config, plan, packages)
+        commit(folder, title)?
+        for outlook in plan {
+            if packages.contains(outlook.package) && outlook.release is .Some(next) { run_git(folder, ["tag", next.tag.clone()])? }
+        }
+        return title
+    }
+    "nothing"
+}
+
+priv fn begin(folder: str, config: str) needs { std.sys.Process, std.sys.Fs } fails { release.Problem, std.sys.IoError } {
+    run_git(folder, ["init", "--quiet", "--initial-branch", "main"])?
+    run_git(folder, ["remote", "add", "origin", "git@github.com:hemocyte/example.git"])?
+    put(folder, "birgus.toml", config)?
+    commit(folder, "chore: start")?
+}
+
+priv fn see(folder: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    answer(["preview"], folder).text.clone()
+}
+
+priv const TWO: str = "[packages.core]
+paths = ['core/**']
+[[packages.core.files]]
+path = 'core/version'
+text = 'core {version}'
+
+[packages.cli]
+paths = ['cli/**']
+depends = ['core']
+[[packages.cli.files]]
+path = 'cli/version'
+text = 'cli {version}'
+"
+
+test "a whole preview" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            begin(folder, "next = '1.0.0'\ndraft = true\n[[files]]\npath = 'version'\ntext = 'v {version}'\n")?
+            assert see(folder) == "birgus: birgus.toml: no file matches `version`\n"
+            put(folder, "version", "# Ours\nv 0.0.0\n")?
+            put(folder, ".changes/one.md", "More.\n")?
+            commit(folder, "feat: one (#7)")?
+            put(folder, ".changes/two.md", "Not yet.\n")?
+            commit(folder, "Not a title \u{1b}[31m")?
+            let history = load(folder)?.repository.commits
+            let hash = history[1].hash.clone()
+            assert see(folder) == "chore: release 1.0.0
+
+The tag is v1.0.0. CHANGELOG.md gets this entry:
+
+## 1.0.0 (2027-01-04)
+<!-- birgus: ${history[2].hash} -->
+
+### Features
+
+* one ([#7](https://github.com/hemocyte/example/issues/7)) ([${hash[..7]}](https://github.com/hemocyte/example/commit/${hash}))
+
+  More.
+
+.changes/one.md is deleted.
+
+.changes/two.md is deleted.
+
+CHANGELOG.md is a new file.
+
+birgus.toml:1
+- next = '1.0.0'
+
+version:2
+- v 0.0.0
++ v 1.0.0
+
+Birgus can't read these titles, so they aren't in the changelog:
+  ${history[2].hash[..7]} Not a title ?[31m
+
+.changes/two.md isn't under any entry, because \"Not a title ?[31m\" isn't in a changelog. Start the note with a title such as `fix: accept long paths`.
+"
+            assert ship(folder, 0)? == "chore: release 1.0.0"
+            assert see(folder).starts_with("Nothing to release.\n")
+            let after = load(folder)?
+            assert after.files.lookup("version") == .Some("# Ours\nv 1.0.0\n")
+            assert after.files.lookup("birgus.toml") == .Some("draft = true\n[[files]]\npath = 'version'\ntext = 'v {version}'\n")
+            assert !after.paths.contains(".changes/one.md")
+        }
+    }
+}
+
+// The table under "Prereleases" in docs/plan.md, with real releases in between.
+test "a package goes through its prereleases" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            let files = "[[files]]\npath = 'version'\ntext = 'v {version}'\n[[files]]\npath = 'install'\ntext = 'v {version}'\nstable = true\n"
+            begin(folder, "next = '1.2.3'\n${files}")?
+            put(folder, "install", "v 1.2.2")?
+            merge(folder, "feat: a", "a")?
+            put(folder, "version", "v 1.2.2")?
+            commit(folder, "chore: version")?
+            assert ship(folder, 0)? == "chore: release 1.2.3"
+            put(folder, "birgus.toml", "prerelease = 'beta'\n${files}")?
+            commit(folder, "chore: start a beta")?
+            assert ship(folder, 0)? == "nothing"
+            put(folder, ".changes/b.md", "About b.")?
+            merge(folder, "fix: b", "b")?
+            assert ship(folder, 0)? == "chore: release 1.2.4-beta.1"
+            merge(folder, "feat: c", "c")?
+            assert ship(folder, 0)? == "chore: release 1.3.0-beta.1"
+            merge(folder, "fix: d", "d")?
+            assert ship(folder, 0)? == "chore: release 1.3.0-beta.2"
+            let beta = load(folder)?
+            assert beta.files.lookup("version") == .Some("v 1.3.0-beta.2") && beta.files.lookup("install") == .Some("v 1.2.3")
+            assert beta.paths.contains(".changes/b.md")
+            put(folder, "birgus.toml", "prerelease = 'rc'\n${files}")?
+            commit(folder, "chore: first candidate")?
+            assert ship(folder, 0)? == "chore: release 1.3.0-rc.1"
+            put(folder, "birgus.toml", files)?
+            commit(folder, "chore: end the prereleases")?
+            assert ship(folder, 0)? == "chore: release 1.3.0"
+            let stable = load(folder)?
+            assert stable.files.lookup("version") == .Some("v 1.3.0") && stable.files.lookup("install") == .Some("v 1.3.0")
+            assert !stable.paths.contains(".changes/b.md")
+            let entries = (stable.files.lookup("CHANGELOG.md") ?? "").split("\n## ")
+            assert [entry.lines()[0].clone() for entry in entries[1..]] == [
+                "[1.3.0](https://github.com/hemocyte/example/compare/v1.2.3...v1.3.0) (2027-01-04)",
+                "[1.3.0-rc.1](https://github.com/hemocyte/example/compare/v1.3.0-beta.2...v1.3.0-rc.1) (2027-01-04)",
+                "[1.3.0-beta.2](https://github.com/hemocyte/example/compare/v1.3.0-beta.1...v1.3.0-beta.2) (2027-01-04)",
+                "[1.3.0-beta.1](https://github.com/hemocyte/example/compare/v1.2.4-beta.1...v1.3.0-beta.1) (2027-01-04)",
+                "[1.2.4-beta.1](https://github.com/hemocyte/example/compare/v1.2.3...v1.2.4-beta.1) (2027-01-04)",
+                "1.2.3 (2027-01-04)",
+            ]
+            assert [line.clone() for line in entries[1].lines() if line.starts_with("*") || line.starts_with("  ")].len() == 4
+            assert entries[2].contains("No changes since 1.3.0-beta.2.")
+            assert ship(folder, 0)? == "nothing"
+        }
+    }
+}
+
+test "one release pull request for two packages" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            begin(folder, TWO)?
+            put(folder, "core/version", "core 0.0.0")?
+            put(folder, "cli/version", "cli 0.0.0")?
+            commit(folder, "feat: start")?
+            assert ship(folder, 1)? == "chore: release core 0.1.0, cli 0.1.0"
+            merge(folder, "fix: a", "core/a")?
+            assert ship(folder, 1)? == "chore: release core 0.1.1, cli 0.1.1"
+            let loaded = load(folder)?
+            assert loaded.files.lookup("core/version") == .Some("core 0.1.1") && loaded.files.lookup("cli/version") == .Some("cli 0.1.1")
+            assert (loaded.files.lookup("cli/CHANGELOG.md") ?? "").contains("### Dependencies\n\n* Update core to 0.1.1\n")
+            assert ship(folder, 1)? == "nothing"
+        }
+    }
+}
+
+test "a release pull request for each package" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            let betas = TWO.replace("paths", "prerelease = 'beta'\npaths")
+            begin(folder, "pull_requests = 'separate'\n${betas}")?
+            put(folder, "core/version", "core 0.0.0")?
+            put(folder, "cli/version", "cli 0.0.0")?
+            commit(folder, "feat: start")?
+            assert ship(folder, 0)? == "chore: release core 0.1.0-beta.1"
+            assert ship(folder, 1)? == "chore: release cli 0.1.0-beta.1"
+            merge(folder, "fix: a", "core/a")?
+            merge(folder, "fix: b", "cli/b")?
+            assert see(folder).contains("\ncore has changes that aren't released yet. If cli needs them, release core first.\n")
+            put(folder, "birgus.toml", "pull_requests = 'separate'\n${TWO}")?
+            commit(folder, "chore: end the prereleases")?
+            assert see(folder).ends_with("\n\ncli waits, because it can only leave its prerelease after core did.\n")
+            assert ship(folder, 1)? == "nothing"
+            assert ship(folder, 0)? == "chore: release core 0.1.0"
+            assert ship(folder, 1)? == "chore: release cli 0.1.0"
+            assert see(folder) == "Nothing to release.\n"
+        }
+    }
+}
+
+test "what Git and the folder can look like" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            begin(folder, "")?
+            run_git(folder, ["tag", "--annotate", "--message", "x", "v1.0.0"])?
+            run_git(folder, ["switch", "--quiet", "--create", "side"])?
+            merge(folder, "feat: hidden", "sub/line\nbreak é")?
+            run_git(folder, ["switch", "--quiet", "main"])?
+            run_git(folder, ["merge", "--quiet", "--no-ff", "--message", "fix: the merge counts", "side"])?
+            run_git(folder, ["mv", "sub", "gone"])?
+            commit(folder, "docs: moved")?
+            let loaded = load("${folder}/gone")?
+            let commits = loaded.repository.commits
+            assert [commit.subject.clone() for commit in commits] == ["chore: start", "fix: the merge counts", "docs: moved"]
+            assert commits[1].added == ["sub/line\nbreak é"]
+            assert commits[2].files == ["gone/line\nbreak é", "sub/line\nbreak é"] && commits[2].added.len() == 1
+            assert loaded.repository.tags[0].commit == commits[0].hash
+            assert see(folder).starts_with("chore: release 1.0.1\n")
+            // Deleted, but Git doesn't know it yet.
+            std.sys.Fs.remove("${folder}/gone/line\nbreak é")?
+            assert see(folder).starts_with("chore: release 1.0.1\n")
+            std.sys.Fs.remove("${folder}/birgus.toml")?
+            assert answer(["preview"], folder).status == 1 && see(folder).starts_with("birgus: there's no birgus.toml in ")
+        }
+    }
+}
+
+test "it refuses symbolic links and a copy without the history" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            let first = "${folder}/first"
+            std.sys.Fs.make_dir_all(first)?
+            begin(first, "")?
+            merge(first, "feat: a", "a")?
+            run_git(folder, ["clone", "--quiet", "--depth", "1", "file://${first}", "shallow"])?
+            assert see("${folder}/shallow").contains("doesn't have the whole history")
+            std.sys.Fs.symlink("a", "${first}/CHANGELOG.md")?
+            assert see(first) == "birgus: CHANGELOG.md is a symbolic link, and Birgus doesn't follow those\n"
+        }
+    }
+}
+
+test "the address of a repository" {
+    let link = "https://github.com/hemocyte/birgus"
+    for remote in [
+        "https://github.com/hemocyte/birgus.git", "https://github.com/hemocyte/birgus/", "https://name:token@github.com/hemocyte/birgus",
+        "git@github.com:hemocyte/birgus.git", "ssh://git@github.com:22/hemocyte/birgus.git",
+    ] { assert link_of(remote) == link }
+    for remote in ["", "/srv/birgus.git", "../birgus", "file:///srv/a/b", "git@work:hemocyte/birgus", "https://github.com/birgus", "https://github.com"] {
+        assert link_of(remote) == ""
+    }
+}
+
+test "the day of a commit" {
+    assert date_of(1798761599) == "2026-12-31"
+    assert date_of(1798761600) == "2027-01-01"
+}

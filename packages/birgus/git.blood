@@ -1,0 +1,124 @@
+/// What Birgus reads from Git. It never changes a repository.
+namespace birgus
+
+/// More output than this means that something else is wrong.
+priv const LIMIT: u64 = 1073741824
+
+/// Runs Git in a folder and gives its output. The settings of the person who runs it can't change what it looks like.
+priv fn git(folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { release.Problem } {
+    let all: Vec<str> = ["-C", folder.clone(), "--no-replace-objects", "-c", "core.fsmonitor=false"]
+    for arg in args { all.push(arg.clone()) }
+    let output = std.sys.run_bytes(std.sys.Command { args: move all, ..std.sys.command("git") }, LIMIT) catch {
+        problem => fail release.Problem { text: "can't run git: ${problem}" }
+    }
+    if output.status != (std.sys.Exit.Code { code: 0 }) {
+        fail release.Problem { text: "git ${args[0]} failed: ${std.text.from_utf8_lossy(output.stderr).trim()}" }
+    }
+    std.text.from_utf8_lossy(output.stdout)
+}
+
+/// The top folder of the repository that a folder is in.
+priv fn find_root(folder: str) -> str needs { std.sys.Process } fails { release.Problem } {
+    let out = git(folder, ["rev-parse", "--show-toplevel"])?
+    if out.ends_with("\n") { out[..out.len() - 1].clone() } else { out }
+}
+
+/// The history that Birgus reads, and when its last commit was made, in seconds since 1970.
+priv struct History {
+    commits: Vec<release.Commit> = []
+    time: i64 = 0
+}
+
+/// Every commit up to `at`, from the first to the last. After a merge commit, only the branch that it merged into
+/// counts, so the merge commit has all changes of the other one.
+priv fn read_history(root: str, at: str) -> History needs { std.sys.Process } fails { release.Problem } {
+    if git(root, ["rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+        fail release.Problem { text: "this copy of the repository doesn't have the whole history. Get it with `git fetch --unshallow --tags`, or `fetch-depth: 0` in a workflow" }
+    }
+    parse_history(git(root, [
+        "log", "--first-parent", "--reverse", "--root", "--diff-merges=first-parent", "--name-status", "-z",
+        "--no-renames", "--no-relative", "--no-ext-diff", "--no-show-signature", "--no-color", "--encoding=UTF-8",
+        "--format=format:%H%x00%ct%x00%s%x00", at.clone(), "--",
+    ])?)?
+}
+
+/// Reads `<hash> <time> <subject>` and then a status and a path for each file, all with a NUL after them.
+priv fn parse_history(text: str) -> History fails { release.Problem } {
+    let history = History {}
+    let parts = text.split("\0")
+    let at: u64 = 0
+    while at < parts.len() {
+        // An empty part comes between two commits.
+        if parts[at].is_empty() {
+            at = at + 1
+            continue
+        }
+        if at + 3 > parts.len() { fail release.Problem { text: "can't read the history from git" } }
+        let commit = release.Commit { hash: parts[at].clone(), subject: parts[at + 2].clone() }
+        history.time = std.num.parse_i64(parts[at + 1]) catch { _ => fail release.Problem { text: "can't read the history from git" } }
+        at = at + 3
+        while at + 1 < parts.len() && !parts[at].is_empty() {
+            let path = parts[at + 1].clone()
+            if parts[at].trim() == "A" { commit.added.push(path.clone()) }
+            commit.files.push(path)
+            at = at + 2
+        }
+        history.commits.push(commit)
+    }
+    history
+}
+
+priv fn read_tags(root: str) -> Vec<release.Tag> needs { std.sys.Process } fails { release.Problem } {
+    let out: Vec<release.Tag> = []
+    // The last part is only there for a tag with a message, and has the commit then.
+    for line in git(root, ["for-each-ref", "--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)", "refs/tags"])?.split("\n") {
+        let parts = line.split("\0")
+        if parts.len() != 3 { continue }
+        out.push(release.Tag { name: parts[0].clone(), commit: if parts[2].is_empty() { parts[1].clone() } else { parts[2].clone() } })
+    }
+    out
+}
+
+/// The paths of all files in the working folder, except the ones that Git ignores.
+priv fn read_paths(root: str) -> Vec<str> needs { std.sys.Process } fails { release.Problem } {
+    let out = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"])?.split("\0")
+    [path.clone() for path in out if !path.is_empty()]
+}
+
+/// The address of the repository on the web, or empty if it isn't clear.
+priv fn read_link(root: str) -> str needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var_non_empty("GITHUB_REPOSITORY") is .Some(name) {
+        return "${std.sys.Env.var_non_empty("GITHUB_SERVER_URL") ?? "https://github.com"}/${name}"
+    }
+    let remote = git(root, ["remote", "get-url", "origin"]) catch { release.Problem { .. } => return "" }
+    link_of(remote.trim())
+}
+
+/// Turns the address of a remote into the one for a browser, without a password that it may have.
+priv fn link_of(remote: str) -> str {
+    let rest = ""
+    let scheme = remote.find("://") ?? 0
+    if scheme > 0 {
+        let kind = remote[..scheme]
+        if kind != "https" && kind != "http" && kind != "ssh" && kind != "git" { return "" }
+        rest = remote[scheme + 3..].clone()
+    } else {
+        // Such as `git@github.com:hemocyte/birgus.git`.
+        let parts = remote.split(":")
+        if parts.len() != 2 || parts[0].contains("/") { return "" }
+        rest = "${parts[0]}/${parts[1]}"
+    }
+    let slash = rest.find("/") catch { std.NotFound {} => return "" }
+    let host = rest[..slash].clone().split("@")
+    let name = host[host.len() - 1].split(":")[0].clone()
+    let path = rest[slash + 1..].clone()
+    while path.starts_with("/") { path = path[1..].clone() }
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    if path.ends_with(".git") { path = path[..path.len() - 4].clone() }
+    if !name.contains(".") || path.split("/").len() != 2 { return "" }
+    "https://${name}/${path}"
+}
+
+priv fn date_of(seconds: i64) -> str {
+    std.time.format_date(std.time.civil_from_days(std.num.max(0i64, std.num.min(seconds / 86400, std.time.CIVIL_MAX_DAY))))
+}

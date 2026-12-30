@@ -92,6 +92,8 @@ A misspelled key is an error.
 | `birgus release` | Makes missing tags and releases | every push to `main` |
 | `birgus pr` | Opens, updates or closes the release pull requests | every push to `main`, after `release` |
 
+`birgus preview` reads the history of the commit that's checked out, and the files as they are in your folder. It stops if the copy of the repository doesn't have the whole history. It ends with status 1 for a problem in the repository, and 2 for a mistake in the command line.
+
 ## Checking pull requests
 
 `birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
@@ -169,6 +171,8 @@ Starting from 1.2.3:
   Give a folder instead of a file, and Limulus checks every script in it.
 ```
 
+The date is the day of the last commit that Birgus read, in UTC. So running it again gives the same entry.
+
 The order is breaking changes, features, fixes, performance, and then the new versions of dependencies. Within a section, the oldest comes first. A breaking change is only listed under breaking changes. The first release has no link to compare with. A release without changes says so, such as "No changes since 1.3.0-beta.2."
 
 Old release-please entries stay as they are, and Birgus can read their headings.
@@ -179,7 +183,7 @@ With several packages, `.changes/cli/folders.md` is only for `cli`. If the first
 
 A note is deleted once every package it's for has had a stable release with it. Prereleases leave notes alone, because the stable release needs them again. If you merge two release pull requests so quickly that neither deletes a shared note, the next one does. The note isn't listed twice.
 
-Titles that Birgus can't read are listed in the release pull request, so nothing disappears silently.
+Titles that Birgus can't read are listed in the release pull request, so nothing disappears silently. So are notes that aren't under any entry, such as one that came with a `docs` change. A title in the note gives it an entry.
 
 ## The release
 

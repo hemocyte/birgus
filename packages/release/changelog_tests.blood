@@ -1,0 +1,34 @@
+namespace release
+
+test "it reads the headings of release-please and its own" {
+    let headings = read_headings(r#"# Changelog
+
+## [1.3.0-beta.1](https://github.com/o/r/compare/v1.2.0...v1.3.0-beta.1) (2027-01-04)
+<!-- birgus: 1a2b3c4d5e6f -->
+
+### Features
+
+* a
+
+  ## 9.9.9
+## [v1.2.0] - 2026-12-30
+
+<!-- birgus: 222222222222 -->
+## Unreleased
+## 1.1.0x
+### 1.1.1
+## 0.1.0 (2026-12-26)"#)
+    assert [std.text.show(heading.version) for heading in headings] == ["1.3.0-beta.1", "1.2.0", "0.1.0"]
+    assert [heading.read.clone() for heading in headings] == ["1a2b3c4d5e6f", "", ""]
+    assert headings[0].at == 13
+}
+
+test "it reads a file from Windows" {
+    let headings = read_headings("## 0.1.0\r\n${hidden_comment("abc")}\r\n")
+    assert headings.len() == 1 && headings[0].read == "abc"
+}
+
+test "a file without releases" {
+    assert read_headings("").is_empty()
+    assert read_headings("# Changelog\n").is_empty()
+}

@@ -3,6 +3,23 @@ namespace birgus
 
 priv fn in_workflow() -> bool needs { std.sys.Env } { std.sys.Env.var("GITHUB_ACTIONS") == .Some("true") }
 
+/// The run of a workflow that Birgus is in. The ID is empty outside a workflow.
+priv struct Run {
+    id: str
+    /// The commit that was pushed.
+    commit: str
+    /// Whether somebody started it by hand, or started it again.
+    by_hand: bool
+}
+
+priv fn find_run() -> Run needs { std.sys.Env } {
+    Run {
+        id: std.sys.Env.var("GITHUB_RUN_ID") ?? "",
+        commit: std.sys.Env.var("GITHUB_SHA") ?? "",
+        by_hand: std.sys.Env.var("GITHUB_EVENT_NAME") == .Some("workflow_dispatch") || (std.sys.Env.var("GITHUB_RUN_ATTEMPT") ?? "1") != "1",
+    }
+}
+
 @derive(Copy, Eq)
 priv enum Kind {
     Done
@@ -42,6 +59,12 @@ priv fn write_summary(heading: str, lines: [Line]) needs { std.sys.Fs, std.sys.E
     let .Some(path) = std.sys.Env.var_non_empty("GITHUB_STEP_SUMMARY") else { return }
     let shown = ["* ${if line.kind == .Done { "" } else { "⚠ " }}${release.escape_line(plain(line.text))}\n" for line in lines]
     append(path, "### ${heading}\n\n${std.text.join(shown, "")}\n")?
+}
+
+/// Gives a value to the next steps of the workflow. It has to be on one line.
+priv fn write_output(name: str, value: str) needs { std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let .Some(path) = std.sys.Env.var_non_empty("GITHUB_OUTPUT") else { return }
+    append(path, "${name}=${value}\n")?
 }
 
 priv fn append(path: str, text: str) needs { std.sys.Fs } fails { release.Problem } {

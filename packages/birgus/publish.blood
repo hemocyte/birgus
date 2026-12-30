@@ -1,0 +1,148 @@
+/// `birgus release`: the tags and releases that are missing.
+namespace birgus
+
+/// A release as GitHub's API shows it.
+@derive(std.Json)
+priv struct HubRelease {
+    tag_name: str
+    draft: bool
+    body: Option<str>
+    html_url: str
+}
+
+/// A release for the jobs that come next in the workflow.
+@derive(std.Json)
+priv struct Released {
+    package: str
+    version: str
+    tag: str
+    prerelease: bool
+    latest: bool
+}
+
+/// Makes the tag and the release for every package whose top version doesn't have them yet.
+priv fn make_releases(folder: str, mut lines: Vec<Line>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let loaded = load(folder, .Head)?
+    let config = loaded.config
+    let repository = find_repository(loaded)?
+    is_tip(loaded, repository)?
+    let run = find_run()
+    let known = list<HubRelease>("repos/${repository}/releases?per_page=100")?
+    // A package comes after the ones it depends on.
+    for package in release.order(config)? {
+        let unit = config.packages[package]
+        let .Some(top) = release.top_entry(loaded.repository.changelogs[package]) else { continue }
+        let tag = unit.tag_of(top.version)
+        let name = release.release_name(unit, top.version)
+        let old = find_tag(loaded, tag)?
+        let commit = old ?? find_release_commit(loaded, unit, top.version)?
+        if old.is_none() {
+            make_tag(loaded, repository, tag, commit)?
+            lines.push(Line { text: "Made the tag ${tag} on ${short(commit)}." })
+        }
+        if has_release(known, tag) { continue }
+        if old.is_some() && !run.id.is_empty() && run.commit != commit && !run.by_hand {
+            // Somebody may have deleted the draft, because its code was wrong. Older releases may never have had one.
+            if !top.read.is_empty() {
+                lines.push(Line { kind: .Warning, text: "${tag} has no release. If nobody deleted it on purpose, start this workflow by hand, and Birgus makes it again." })
+            }
+            continue
+        }
+        let made = make_release(loaded, repository, package, top.version, commit, run)?
+        lines.push(Line { text: "Made the ${if made.draft { "draft of the release" } else { "release" }} ${name}: ${made.html_url}" })
+        known.push(made)
+        for item in release.find_late(config, package, loaded.repository, top.read, commit)? {
+            lines.push(Line { kind: .Warning, text: "${name} has \"${item.text}\" (${short(item.commit)}), but its changelog doesn't, because it was merged just before the release pull request. The next release lists it." })
+        }
+    }
+    let released = find_released(config, known, run)
+    write_output("releases", std.json.encode(released))?
+    write_output("tag", if config.named || released.is_empty() { "" } else { released[0].tag.clone() })?
+    if lines.is_empty() { lines.push(Line { text: "Every version has its tag and release already." }) }
+}
+
+/// The commit of a tag, or nothing if there's no such tag.
+priv fn find_tag(loaded: Loaded, name: str) -> Option<str> fails { release.Problem } {
+    for tag in loaded.repository.tags {
+        if tag.name != name { continue }
+        for commit in loaded.repository.commits {
+            if commit.hash == tag.commit { return .Some(tag.commit.clone()) }
+        }
+        fail release.Problem { text: "the tag ${name} is on ${short(tag.commit)}, which isn't on main. Birgus can't make that release" }
+    }
+    .None
+}
+
+/// The commit that put a version at the top of its changelog.
+priv fn find_release_commit(loaded: Loaded, unit: release.Unit, version: release.Version) -> str needs { std.sys.Process } fails { release.Problem } {
+    let commits = loaded.repository.commits
+    let found = ""
+    let i = commits.len()
+    while i > 0 {
+        i = i - 1
+        if !commits[i].files.contains(unit.changelog) { continue }
+        let text = read_old(loaded.root, commits[i].hash, unit.changelog)? ?? ""
+        let same = release.top_entry(text) is .Some(entry) && entry.version == version
+        if !same { break }
+        found = commits[i].hash.clone()
+    }
+    if found.is_empty() { fail release.Problem { text: "no commit has ${version} at the top of ${unit.changelog}" } }
+    found
+}
+
+priv fn make_tag(loaded: Loaded, repository: str, tag: str, commit: str) needs { std.sys.Process } fails { release.Problem } {
+    call("POST", "repos/${repository}/git/refs", "{\"ref\":${quoted("refs/tags/${tag}")},\"sha\":${quoted(commit)}}") catch { refusal => {
+        fail release.Problem { text: "GitHub refused to make the tag ${tag} on ${commit}: ${refusal.text}. If the App can't do it, make the tag yourself and run this again: git push origin ${commit}:refs/tags/${tag}" }
+    } }
+    // `birgus pr` reads the tags from here, and may run right after this.
+    let _ = git(loaded.root, ["update-ref", "refs/tags/${tag}", commit.clone()])?
+}
+
+priv fn has_release(known: [HubRelease], tag: str) -> bool {
+    for one in known {
+        if one.tag_name == tag { return true }
+    }
+    false
+}
+
+priv fn make_release(loaded: Loaded, repository: str, package: u64, version: release.Version, commit: str, run: Run) -> HubRelease needs { std.sys.Process } fails { release.Problem } {
+    let unit = loaded.config.packages[package]
+    let tag = unit.tag_of(version)
+    // Somebody may have changed the entry since.
+    let .Some(entry) = release.top_entry(read_old(loaded.root, commit, unit.changelog)? ?? "") else { fail release.Problem { text: "${unit.changelog} has no entry for ${version} in ${short(commit)}" } }
+    let text = release.release_text(entry.text, run.id, "${loaded.link}/blob/${tag}/${unit.changelog}")
+    let fields: Vec<str> = [
+        "\"tag_name\":${quoted(tag)}",
+        "\"name\":${quoted(release.release_name(unit, version))}",
+        "\"body\":${quoted(text)}",
+        "\"draft\":${loaded.config.draft}",
+        "\"prerelease\":${!version.is_stable()}",
+        "\"make_latest\":\"${release.is_latest(unit, version)}\"",
+    ]
+    read_json<HubRelease>(change("POST", "repos/${repository}/releases", "{${std.text.join(fields, ",")}}")?)?
+}
+
+/// The releases that this workflow run made, also in an earlier attempt, the highest version first. With `draft`, the
+/// ones that are published already don't count, because nothing can be added to them.
+priv fn find_released(config: release.Config, known: [HubRelease], run: Run) -> Vec<Released> {
+    let out: Vec<Released> = []
+    if run.id.is_empty() { return out }
+    for unit in config.packages {
+        let mine: Vec<release.Version> = []
+        for one in known {
+            if release.read_run(one.body ?? "") != run.id || config.draft && !one.draft { continue }
+            if unit.version_of(one.tag_name) is .Some(version) { mine.push(version.clone()) }
+        }
+        mine.sort_by { (a: release.Version, b: release.Version) -> Ordering => if a.is_higher(b) { .Less } else { .Greater } }
+        for version in mine {
+            out.push(Released {
+                package: unit.name.clone(),
+                version: "${version}",
+                tag: unit.tag_of(version),
+                prerelease: !version.is_stable(),
+                latest: release.is_latest(unit, version),
+            })
+        }
+    }
+    out
+}

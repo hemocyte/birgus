@@ -138,7 +138,7 @@ The last release is the highest version with a tag on `main`. Birgus stops when 
 | `fix`, `perf` | patch | patch |
 | anything else | no release on its own | no release on its own |
 
-**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies.
+**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies. The second one doesn't either, for versions from before the first.
 
 **Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. The line is `revert "check folders"`. release-please is different here: it lists each revert under "Reverts", keeps the line of the original too, and counts both.
 
@@ -228,7 +228,7 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | What goes wrong | What happens |
 | --- | --- |
 | The job stops between two packages | Running it again makes only what's missing |
-| There's a tag but no release | Running it again makes the release |
+| There's a tag but no release | Running it again makes the release. A later push only warns, because you may have deleted the draft on purpose |
 | Another commit lands before the tag is made | The tag still goes on the release commit |
 | A commit lands just before you merge an outdated release pull request | The tag contains it, but the changelog doesn't. The run's summary says so, and the next release lists it and counts it |
 | You close a release pull request | The next push to `main` opens a new one |
@@ -236,6 +236,12 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | You merge two release pull requests right after each other | Each package gets its own tag, on its own release commit |
 | Somebody edits the release branch | The next update overwrites it. Use a note instead |
 | Two pushes at the same time | The Birgus jobs wait for each other |
+
+"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases.
+
+If GitHub refuses to make a tag, Birgus stops and says which tag to make on which commit. After you've made it, running it again makes the release.
+
+A release has the name `cli 1.2.0`, or `v1.2.0` in a repository with one version. Its text is the entry in the changelog.
 
 Birgus makes the release commit through GitHub's API, in one step. It only updates the branch if a file would be different, not counting the date and the hidden comment. So a `docs` commit doesn't start another 15 minutes of Limulus CI, unless it changes a file that the release changes too. The same goes for the title and the text of the pull request.
 
@@ -274,7 +280,7 @@ In the action, `release` also runs `pr` afterwards. The outputs are:
 - `tag`, for a repository with one version. The build jobs can use it as they do now.
 - `releases`, a JSON list with the package, version, tag, `prerelease` and `latest`, for a job matrix.
 
-Birgus writes the ID of the workflow run in each draft, as a hidden comment. The ID stays the same when somebody runs all jobs again, so the outputs still have the right drafts. Today `find-draft` compares commits instead, which misses a release that a later run had to make.
+Birgus writes the ID of the workflow run at the end of each release, as a hidden comment such as `<!-- birgus-run: 123 -->`. The ID stays the same when somebody runs all jobs again, so the outputs still have the right releases. With `draft`, they leave out what's published already, because nobody can add files to that. Today `find-draft` compares commits instead, which misses a release that a later run had to make.
 
 GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`.
 
@@ -285,7 +291,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 - The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
 - Titles reach Birgus through environment variables, never as part of a shell command.
 - In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers. Code between backticks stays as it is. If it isn't clear what GitHub will see as code, Birgus escapes that too.
-- Birgus doesn't follow symbolic links. On the computer it runs on, it only writes the summary of the workflow run, and never a file of the repository.
+- Birgus doesn't follow symbolic links. On the computer it runs on, it only writes the summary and the outputs of the workflow run, and the tags that it made. It never writes a file of the repository.
 
 ## What changes in the other repositories
 

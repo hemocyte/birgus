@@ -6,17 +6,23 @@ test "warnings and errors on the page of the run" {
     assert show_lines(lines, true) == "one\n::warning::two%0A50%25?\n::error::three\n"
 }
 
-test "the summary on the page of the run" {
+test "the summary and the outputs" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("birgus-")?
         let folder = temp.path().clone()
         defer std.r#test.TempDir.close_quiet(move temp)
-        let vars = std.sys.EnvMap.from([("GITHUB_STEP_SUMMARY", "${folder}/summary")])?
+        let vars = std.sys.EnvMap.from([("GITHUB_STEP_SUMMARY", "${folder}/summary"), ("GITHUB_OUTPUT", "${folder}/output")])?
         provide { std.sys.Env.Fixed(move vars) } {
             write_summary("Heading", [Line { text: "Made <b>" }, Line { text: "@x", kind: .Warning }])?
+            write_output("tag", "v1.0.0")?
+            write_output("releases", "[]")?
         }
         assert std.sys.Fs.read_text("${folder}/summary")? == "### Heading\n\n* Made &lt;b>\n* ⚠ @&#8203;x\n\n"
+        assert std.sys.Fs.read_text("${folder}/output")? == "tag=v1.0.0\nreleases=[]\n"
         // Outside a workflow there's nowhere to write.
-        provide { std.sys.Env.Empty } { write_summary("Heading", [])? }
+        provide { std.sys.Env.Empty } {
+            write_summary("Heading", [])?
+            write_output("tag", "")?
+        }
     }
 }

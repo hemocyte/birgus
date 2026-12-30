@@ -1,0 +1,88 @@
+/// Titles of pull requests, which are conventional commits such as `fix(cli): accept long paths`.
+namespace release
+
+pub const TYPES: [str; 11] = ["feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert", "style"]
+
+@derive(Eq, Show)
+pub struct Title {
+    pub kind: str
+    pub scope: str
+    pub breaking: bool
+    pub text: str
+}
+
+// What Python calls `[\w./-]`, which is what `check-title` uses. The marks that some scripts put on letters aren't in it.
+priv const SCOPE: Option<regex.Matcher> =
+    (try regex.Matcher.compile("[\\p{L}\\p{N}_./-]+", regex.CompileOptions {})).ok()
+
+/// Reads a title, or nothing if it doesn't follow the rules: one of the types, maybe a scope, maybe `!`, a colon, and
+/// one space before the text.
+pub fn read_title(title: str) -> Option<Title> {
+    let at = 0
+    while at < title.len() && std.text.is_ascii_alpha(title.byte(at)) { at = at + 1 }
+    let kind = title[..at].clone()
+    if !is_type(kind) { return .None }
+    let scope = ""
+    if at < title.len() && title.byte(at) == '(' {
+        let close = title.find_from(")", at) catch { std.NotFound {} => return .None }
+        scope = title[at + 1..close].clone()
+        if !is_scope(scope) { return .None }
+        at = close + 1
+    }
+    let breaking = at < title.len() && title.byte(at) == '!'
+    if breaking { at = at + 1 }
+    if !title[at..].starts_with(": ") { return .None }
+    let text = title[at + 2..].clone()
+    if text.is_empty() || text.contains("\n") || is_space(std.text.decode_char(text, 0).c) { return .None }
+    .Some(Title { kind, scope, breaking, text })
+}
+
+/// What a title does to the version.
+pub fn Title.step(title: Title) -> Step {
+    if title.breaking { return .Major }
+    match title.kind {
+        "feat" => .Minor
+        "fix" | "perf" => .Patch
+        "revert" => if title.reverted() is .Some(original) && original.step() != .Stay { .Patch } else { .Stay }
+        _ => .Stay
+    }
+}
+
+/// The title that a `revert: ` takes back.
+pub fn Title.reverted(title: Title) -> Option<Title> {
+    if title.kind != "revert" { return .None }
+    read_title(split_number(title.text).title)
+}
+
+/// The first line of a commit on `main`: the title, and the number of its pull request if it has one.
+@derive(Eq, Show)
+pub struct Numbered {
+    pub title: str
+    pub number: str
+}
+
+/// Takes the `(#15)` off the end, which GitHub adds when it squashes.
+pub fn split_number(line: str) -> Numbered {
+    let whole = Numbered { title: line.clone(), number: "" }
+    if !line.ends_with(")") { return whole }
+    let start = line.len() - 1
+    while start > 0 && is_digit(line.byte(start - 1)) { start = start - 1 }
+    let number = line[start..line.len() - 1]
+    if number.is_empty() || !line[..start].ends_with(" (#") { return whole }
+    Numbered { title: line[..start - 3].clone(), number: number.clone() }
+}
+
+priv fn is_type(text: str) -> bool {
+    for kind in TYPES {
+        if kind == text { return true }
+    }
+    false
+}
+
+priv fn is_scope(text: str) -> bool { if SCOPE is .Some(scope) { scope.matches(text) } else { false } }
+
+/// White space as Python has it, which counts four control characters too.
+priv fn is_space(ch: std.text.Char) -> bool {
+    let code: u32 = ch
+    std.text.is_whitespace(ch) || code >= 0x1c && code <= 0x1f
+}

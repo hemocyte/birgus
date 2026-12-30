@@ -1,0 +1,10 @@
+/// What a release contains, worked out from plain data. It can't read files or run programs.
+Package {
+    name: "release"
+    version: "0.1.0" // x-release-please-version
+    caps: []
+    deps: [
+        Dep { name: "regex", source: .Blood, caps: [] }
+        Dep { name: "toml", source: .Blood, caps: [] }
+    ]
+}

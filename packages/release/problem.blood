@@ -1,0 +1,7 @@
+namespace release
+
+/// Why Birgus stops, for the person who can fix it.
+@derive(Eq, Show)
+pub struct Problem {
+    pub text: str
+}

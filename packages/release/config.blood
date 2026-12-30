@@ -1,0 +1,306 @@
+/// `birgus.toml`, read and checked.
+namespace release
+
+pub struct Config {
+    pub draft: bool = false
+    /// One release pull request for each package, instead of a single one.
+    pub separate: bool = false
+    /// Whether the packages have names. Without `[packages]` there's one, and its name is empty.
+    pub named: bool = false
+    /// In the order of the file.
+    pub packages: Vec<Unit> = []
+}
+
+/// A package: what gets a version, a tag and a changelog together.
+pub struct Unit {
+    pub name: str
+    pub paths: Vec<str> = []
+    pub files: Vec<Place> = []
+    pub changelog: str = ""
+    /// With `{version}` in it.
+    pub tag: str = ""
+    pub depends: Vec<str> = []
+    /// The stage, such as `beta`, or empty.
+    pub stage: str = ""
+    pub latest: bool = false
+    pub next: Option<Version> = .None
+    pub since: str = ""
+}
+
+/// Files that have the version, and the texts around it.
+pub struct Place {
+    pub path: str = ""
+    pub texts: Vec<str> = []
+    /// Whether only stable releases change these files.
+    pub stable: bool = false
+}
+
+priv const HOLE: str = "{version}"
+
+pub fn read_config(text: str) -> Config fails { Problem } {
+    let whole = toml.parse(text) catch {
+        toml.Error { line, msg, .. } => fail Problem { text: "birgus.toml, line ${line}: ${msg}" }
+    }
+    let .Table(entries) = whole else { return Config {} }
+    let config = Config {}
+    for entry in entries {
+        if entry.key == "packages" { config.named = true }
+    }
+    let unit = Unit { name: "" }
+    for entry in entries {
+        match entry.key {
+            "draft" => { config.draft = read_bool(entry, "")? }
+            "packages" => {
+                let .Table(members) = entry.value else { fail wrong(entry.key, "a table, such as [packages.cli]") }
+                if members.is_empty() { fail wrong(entry.key, "a table, such as [packages.cli]") }
+                for member in members { config.packages.push(read_unit(member)?) }
+            }
+            "pull_requests" if config.named => {
+                match read_text(entry, "")? {
+                    "single" => { config.separate = false }
+                    "separate" => { config.separate = true }
+                    _ => fail wrong(entry.key, "\"single\" or \"separate\"")
+                }
+            }
+            "pull_requests" | "latest" | "depends" => {
+                fail Problem { text: "birgus.toml: `${entry.key}` only means something with several packages" }
+            }
+            _ if config.named => {
+                fail Problem { text: "birgus.toml: there's no key `${entry.key}` above the packages, only `draft` and `pull_requests`" }
+            }
+            _ => read_key(mut unit, entry, "")?
+        }
+    }
+    if !config.named { config.packages.push(unit) }
+    for package in mut config.packages { complete(mut package)? }
+    compare(config)?
+    order(config)?
+    config
+}
+
+/// The packages with every one after those it depends on, as positions in `config.packages`.
+pub fn order(config: Config) -> Vec<u64> fails { Problem } {
+    let done: Vec<u64> = []
+    while done.len() < config.packages.len() {
+        let before = done.len()
+        for i in 0..config.packages.len() {
+            if done.contains(i) { continue }
+            let ready = true
+            for name in config.packages[i].depends {
+                if find_unit(config, name) is .Some(at) && !done.contains(at) { ready = false }
+            }
+            if ready { done.push(i) }
+        }
+        if done.len() == before {
+            let names = [config.packages[i].name.clone() for i in 0..config.packages.len() if !done.contains(i)]
+            fail Problem { text: "birgus.toml: these packages depend on each other in a circle: ${std.text.join(names, ", ")}" }
+        }
+    }
+    done
+}
+
+pub fn find_unit(config: Config, name: str) -> Option<u64> {
+    for i in 0..config.packages.len() {
+        if config.packages[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The tag of a version.
+pub fn Unit.tag_of(unit: Unit, version: Version) -> str { unit.tag.replace(HOLE, std.text.show(version)) }
+
+/// The version of a tag, if it's one of this package.
+pub fn Unit.version_of(unit: Unit, tag: str) -> Option<Version> {
+    let at = unit.tag.find(HOLE) catch { std.NotFound {} => return .None }
+    let before = unit.tag[..at]
+    let after = unit.tag[at + HOLE.len()..]
+    if tag.len() < before.len() + after.len() || !tag.starts_with(before) || !tag.ends_with(after) { return .None }
+    read_version(tag[before.len()..tag.len() - after.len()])
+}
+
+/// The key that has `next` in `birgus.toml`, as a path for the `toml` package.
+pub fn Unit.next_key(unit: Unit) -> str {
+    if unit.name.is_empty() { return "next" }
+    let out = std.bytes.Bytes.new()
+    toml.write_toml_key_path(mut out, ["packages", unit.name.clone(), "next"])
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn read_unit(member: toml.Entry) -> Unit fails { Problem } {
+    let unit = Unit { name: member.key.clone() }
+    if !is_name(unit.name) {
+        fail Problem { text: "birgus.toml: a package can't be called `${unit.name}`. Use letters, digits, `-`, `_` and single dots" }
+    }
+    let .Table(entries) = member.value else { fail wrong("packages.${unit.name}", "a table") }
+    for entry in entries {
+        match entry.key {
+            "depends" => { unit.depends = read_texts(entry, "packages.${unit.name}.")? }
+            "latest" => { unit.latest = read_bool(entry, "packages.${unit.name}.")? }
+            "draft" | "pull_requests" => {
+                fail Problem { text: "birgus.toml: `${entry.key}` goes above the packages, because it's for all of them" }
+            }
+            _ => read_key(mut unit, entry, "packages.${unit.name}.")?
+        }
+    }
+    unit
+}
+
+/// The keys that a package has, and also a repository with one version.
+priv fn read_key(mut unit: Unit, entry: toml.Entry, prefix: str) fails { Problem } {
+    let key = "${prefix}${entry.key}"
+    match entry.key {
+        "paths" => { unit.paths = read_texts(entry, prefix)? }
+        "files" => {
+            let .Array(items) = entry.value else { fail wrong(key, "tables, such as [[${key}]]") }
+            for item in items { unit.files.push(read_place(item, key)?) }
+        }
+        "changelog" => { unit.changelog = read_text(entry, prefix)? }
+        "tag" => { unit.tag = read_text(entry, prefix)? }
+        "prerelease" => {
+            unit.stage = read_text(entry, prefix)?
+            if !is_stage(unit.stage) { fail wrong(key, "a stage such as \"beta\", without a number") }
+        }
+        "next" => {
+            let .Some(version) = read_version(read_text(entry, prefix)?) else { fail wrong(key, "a version such as \"1.0.0\"") }
+            if !version.is_stable() { fail wrong(key, "a version without a stage, which comes from `prerelease`") }
+            unit.next = .Some(version)
+        }
+        "since" => {
+            unit.since = read_text(entry, prefix)?
+            if !is_commit(unit.since) { fail wrong(key, "the hash of a commit, with at least 7 characters") }
+        }
+        _ => fail Problem { text: "birgus.toml: there's no key `${key}`" }
+    }
+}
+
+priv fn read_place(item: toml.Value, key: str) -> Place fails { Problem } {
+    let .Table(entries) = item else { fail wrong(key, "tables, such as [[${key}]]") }
+    let place = Place {}
+    for entry in entries {
+        match entry.key {
+            "path" => { place.path = read_text(entry, "${key}.")? }
+            "text" => { place.texts = if entry.value is .Str(one) { [one.clone()] } else { read_texts(entry, "${key}.")? } }
+            "stable" => { place.stable = read_bool(entry, "${key}.")? }
+            _ => fail Problem { text: "birgus.toml: there's no key `${key}.${entry.key}`" }
+        }
+    }
+    if !is_inside(place.path) || place.path.starts_with("!") { fail wrong("${key}.path", "a path inside the repository") }
+    if place.texts.is_empty() { fail wrong("${key}.text", "the text around {version}") }
+    for text in place.texts {
+        if text.split(HOLE).len() != 2 { fail wrong("${key}.text", "a text with {version} in it once") }
+    }
+    place
+}
+
+/// Fills in the defaults, and checks what doesn't need another package.
+priv fn complete(mut unit: Unit) fails { Problem } {
+    let prefix = if unit.name.is_empty() { "" } else { "packages.${unit.name}." }
+    let first = ""
+    for path in unit.paths {
+        let bare = if path.starts_with("!") { path[1..].clone() } else { path.clone() }
+        if !is_inside(bare) { fail wrong("${prefix}paths", "paths inside the repository, not `${path}`") }
+        if first.is_empty() && !path.starts_with("!") { first = path.clone() }
+    }
+    if first.is_empty() {
+        if !unit.name.is_empty() { fail wrong("${prefix}paths", "the files that belong to the package") }
+        unit.paths.push("**")
+        first = "**"
+    }
+    if unit.changelog.is_empty() {
+        let folder = folder_of(first)
+        unit.changelog = if folder.is_empty() { "CHANGELOG.md" } else { "${folder}/CHANGELOG.md" }
+    }
+    if !is_inside(unit.changelog) || is_pattern(unit.changelog) {
+        fail wrong("${prefix}changelog", "the path of one file inside the repository")
+    }
+    if unit.tag.is_empty() { unit.tag = if unit.name.is_empty() { "v{version}" } else { "{name}-v{version}" } }
+    if !unit.name.is_empty() { unit.tag = unit.tag.replace("{name}", unit.name) }
+    if unit.tag.split(HOLE).len() != 2 || !is_tag(unit.tag_of(Version { major: 0, minor: 1, patch: 0 })) {
+        fail wrong("${prefix}tag", "a tag with {version} in it once, such as \"v{version}\"")
+    }
+}
+
+/// Checks the packages against each other.
+priv fn compare(config: Config) fails { Problem } {
+    let latest: Option<str> = .None
+    for i in 0..config.packages.len() {
+        let unit = config.packages[i]
+        if unit.latest {
+            if latest is .Some(other) {
+                fail Problem { text: "birgus.toml: only one package can be the latest, not both ${other} and ${unit.name}" }
+            }
+            latest = .Some(unit.name.clone())
+        }
+        for j in 0..i {
+            let other = config.packages[j]
+            if other.tag == unit.tag { fail Problem { text: "birgus.toml: ${other.name} and ${unit.name} have the same tag" } }
+            if other.changelog == unit.changelog {
+                fail Problem { text: "birgus.toml: ${other.name} and ${unit.name} have the same changelog, ${unit.changelog}. Set `changelog`" }
+            }
+        }
+        for name in unit.depends {
+            let .Some(at) = find_unit(config, name) else {
+                fail Problem { text: "birgus.toml: ${unit.name} depends on ${name}, which isn't a package" }
+            }
+            if unit.stage.is_empty() && !config.packages[at].stage.is_empty() {
+                fail Problem { text: "birgus.toml: ${unit.name} is stable, so it can't depend on ${name}, which is in prerelease" }
+            }
+        }
+    }
+}
+
+priv fn wrong(key: str, wanted: str) -> Problem { Problem { text: "birgus.toml: `${key}` has to be ${wanted}" } }
+
+priv fn read_bool(entry: toml.Entry, prefix: str) -> bool fails { Problem } {
+    let .Bool(value) = entry.value else { fail wrong("${prefix}${entry.key}", "true or false") }
+    value
+}
+
+priv fn read_text(entry: toml.Entry, prefix: str) -> str fails { Problem } {
+    let .Str(value) = entry.value else { fail wrong("${prefix}${entry.key}", "text in quotes") }
+    if value.is_empty() { fail wrong("${prefix}${entry.key}", "more than an empty text") }
+    value.clone()
+}
+
+priv fn read_texts(entry: toml.Entry, prefix: str) -> Vec<str> fails { Problem } {
+    let .Array(items) = entry.value else { fail wrong("${prefix}${entry.key}", "a list of texts") }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str(value) = item else { fail wrong("${prefix}${entry.key}", "a list of texts") }
+        out.push(value.clone())
+    }
+    out
+}
+
+/// The name becomes part of a branch, a tag and a folder.
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || !std.text.is_ascii_alnum(name.byte(0)) { return false }
+    has_only(name, "-_.") && !name.contains("..") && !name.ends_with(".") && !name.ends_with(".lock")
+}
+
+/// A part of what Git allows, which leaves out everything that a shell would read as something else.
+priv fn is_tag(tag: str) -> bool {
+    for part in tag.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.starts_with("-") || part.ends_with(".") || part.ends_with(".lock") { return false }
+    }
+    has_only(tag, "-_./@+") && !tag.contains("..")
+}
+
+priv fn is_stage(stage: str) -> bool { std.text.is_ascii_alpha(stage.byte(0)) && has_only(stage, "-") }
+
+priv fn is_commit(hash: str) -> bool {
+    if hash.len() < 7 || hash.len() > 64 { return false }
+    for i in 0..hash.len() {
+        let byte = hash.byte(i)
+        if !is_digit(byte) && !(byte >= 'a' && byte <= 'f') { return false }
+    }
+    true
+}
+
+priv fn has_only(text: str, others: str) -> bool {
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte >= 0x80 || !std.text.is_ascii_alnum(byte) && !others.contains(text[i..i + 1]) { return false }
+    }
+    true
+}

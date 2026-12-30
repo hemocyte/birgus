@@ -1,0 +1,87 @@
+/// Patterns for files, such as `packages/*/package.blood` and `packages/core/**`.
+namespace release
+
+/// Whether a path matches: `*` and `?` stay inside a folder or name, and `**` is any number of folders.
+pub fn matches(pattern: str, path: str) -> bool { folders_match(pattern.split("/"), path.split("/")) }
+
+/// Whether a list of patterns has a path. The ones with `!` in front win over the others.
+pub fn any_matches(patterns: [str], path: str) -> bool {
+    let found = false
+    for pattern in patterns {
+        if pattern.starts_with("!") {
+            if matches(pattern[1..], path) { return false }
+        } else if matches(pattern, path) { found = true }
+    }
+    found
+}
+
+/// Whether a text can be a path or pattern inside the repository.
+pub fn is_inside(pattern: str) -> bool {
+    if pattern.contains("\\") || pattern.contains("\0") { return false }
+    for part in pattern.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part != "**" && part.contains("**") { return false }
+    }
+    true
+}
+
+pub fn is_pattern(text: str) -> bool { text.contains("*") || text.contains("?") }
+
+/// The folder before the first `*` or `?`, or of the file. It's empty for the top folder.
+pub fn folder_of(pattern: str) -> str {
+    let parts = pattern.split("/")
+    let folder: Vec<str> = []
+    for i in 0..parts.len() {
+        if is_pattern(parts[i]) || i + 1 == parts.len() { break }
+        folder.push(parts[i].clone())
+    }
+    std.text.join(folder, "/")
+}
+
+priv fn folders_match(pattern: [str], path: [str]) -> bool {
+    let p: u64 = 0
+    let s: u64 = 0
+    // Where to go on after the last `**` if the rest doesn't match.
+    let retry: Option<(u64, u64)> = .None
+    while s < path.len() {
+        if p < pattern.len() && pattern[p] == "**" {
+            retry = .Some((p, s))
+            p = p + 1
+        } else if p < pattern.len() && name_matches(pattern[p], path[s]) {
+            p = p + 1
+            s = s + 1
+        } else if retry is .Some((star, from)) {
+            retry = .Some((star, from + 1))
+            p = star + 1
+            s = from + 1
+        } else { return false }
+    }
+    while p < pattern.len() && pattern[p] == "**" { p = p + 1 }
+    p == pattern.len()
+}
+
+priv fn name_matches(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let s: u64 = 0
+    let retry: Option<(u64, u64)> = .None
+    while s < name.len() {
+        // `?` is one character, which can be several bytes.
+        let next = s + 1
+        while next < name.len() && !name.is_char_boundary(next) { next = next + 1 }
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            retry = .Some((p, s))
+            p = p + 1
+        } else if p < pattern.len() && pattern.byte(p) == '?' {
+            p = p + 1
+            s = next
+        } else if p < pattern.len() && pattern.byte(p) == name.byte(s) {
+            p = p + 1
+            s = s + 1
+        } else if retry is .Some((star, from)) {
+            retry = .Some((star, from + 1))
+            p = star + 1
+            s = from + 1
+        } else { return false }
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' { p = p + 1 }
+    p == pattern.len()
+}

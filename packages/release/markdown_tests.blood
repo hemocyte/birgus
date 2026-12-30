@@ -1,0 +1,39 @@
+namespace release
+
+test "names and HTML in a title" {
+    assert escape_line("thank @octocat") == "thank @&#8203;octocat"
+    assert escape_line("@a and (@b/c)") == "@&#8203;a and (@&#8203;b/c)"
+    assert escape_line("use actions/checkout@v4 at @ 5") == "use actions/checkout@v4 at @ 5"
+    assert escape_line("_a_@b é@c") == "_a_@&#8203;b é@&#8203;c"
+    assert escape_line("allow <script> & a < b") == "allow &lt;script> & a &lt; b"
+    assert escape_line("show &lt; and &#64;octocat") == "show &amp;lt; and &amp;#64;octocat"
+    assert escape_line("a\r<!--\nb") == "a &lt;!-- b"
+}
+
+test "code in a title stays as it is" {
+    assert escape_line("accept `Vec<T>` and `@name`") == "accept `Vec<T>` and `@name`"
+    assert escape_line("``a ` <b>`` <c>") == "``a ` <b>`` &lt;c>"
+    // It isn't clear what's code here.
+    assert escape_line("a ` @b") == "a ` @&#8203;b"
+    assert escape_line("a ` `@b`` @c") == "a ` `@&#8203;b`` @&#8203;c"
+    assert escape_line("a \\`@b` `@c`") == "a \\`@&#8203;b` `@&#8203;c`"
+    assert escape_line("`a | @b`") == "`a | @&#8203;b`"
+}
+
+test "a note" {
+    assert escape_note("Thank @a.\r\n\r\nUse `<b>`.") == "Thank @&#8203;a.\n\nUse `<b>`."
+    // One line with an open backtick, and no line is safe.
+    assert escape_note("a ` b\n`<c>`") == "a ` b\n`&lt;c>`"
+    assert escape_note("a\r@b") == "a\n@&#8203;b"
+}
+
+test "blocks of code in a note" {
+    assert escape_note("<a>\n\n```html\n<b @c>\n`\n```\n<d>") == "&lt;a>\n\n```html\n<b @c>\n`\n```\n&lt;d>"
+    assert escape_note("~~~~\n<a>\n~~~\n<b>\n  ~~~~~ \n<c>") == "~~~~\n<a>\n~~~\n<b>\n  ~~~~~ \n&lt;c>"
+    assert escape_note("```\n<a>\n    ```\n<b>\n```\n<c>") == "```\n<a>\n    ```\n<b>\n```\n&lt;c>"
+    // Never closed, indented, in a list, or not a fence at all.
+    assert escape_note("```\n<a>") == "```\n&lt;a>"
+    assert escape_note("   ```\n<a>\n```\n@b\n```") == "   ```\n&lt;a>\n```\n@&#8203;b\n```"
+    assert escape_note("- ```\n<a>\n```") == "- ```\n&lt;a>\n```"
+    assert escape_note("```a` b\n<a>\n```") == "```a` b\n&lt;a>\n```"
+}

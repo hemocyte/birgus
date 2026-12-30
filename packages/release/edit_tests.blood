@@ -1,0 +1,111 @@
+namespace release
+
+/// Makes the release pull request with every package in it, and shows each file that it changes.
+priv fn changed(config: str, lines: str, files: [(str, str)]) -> str fails { Problem } {
+    let read = read_config(config)?
+    let texts = Map.new<str, str>()
+    for (path, text) in files { texts.insert(path.clone(), text.clone()) }
+    texts.insert(CONFIG.clone(), config.clone())
+    let repository = history(lines)
+    repository.changelogs = [texts.lookup(unit.changelog) ?? "" for unit in read.packages]
+    let plan = make_plan(read, repository)?
+    let every = [outlook.package for outlook in plan]
+    let out: Vec<str> = []
+    for change in release_changes(read, repository, plan, every, texts, "", "2027-01-04")? {
+        if change.path.ends_with("CHANGELOG.md") { continue }
+        out.push("${change.path}: ${change.after ?? "deleted"}")
+    }
+    std.text.join(out, " / ")
+}
+
+priv fn refused(config: str, lines: str, files: [(str, str)]) -> str {
+    changed(config, lines, files) catch { Problem { text } => text.clone() }
+}
+
+priv fn places(text: str) -> str { "[[files]]\npath = 'a*'\ntext = ${text}\n" }
+
+priv const AFTER: str = "feat: a\ntag v0.1.3\nfix: b"
+
+test "it replaces the old version where the text matches" {
+    assert changed(places("'v={version}'"), AFTER, [("a", "v=0.1.3 v=0.1.3, w=0.1.3 v=0.1.2")])? == "a: v=0.1.4 v=0.1.4, w=0.1.3 v=0.1.2"
+    assert changed(places("['v={version}', '\"{version}\"']"), AFTER, [("a", "v=0.1.3 \"0.1.3\""), ("b", "v=0.1.3")])? == "a: v=0.1.4 \"0.1.4\""
+    assert changed(places("'''\nname\nv={version}'''"), AFTER, [("a", "name\r\nv=0.1.3\r\n")])? == "a: name\r\nv=0.1.4\r\n"
+    assert changed(places("'v={version}'"), AFTER, [("a", "é v=0.1.3 é"), ("a.b", "v=0.1.3")])? == "a: é v=0.1.4 é / a.b: v=0.1.4"
+}
+
+test "the whole version has to match" {
+    let text = "v=0.1.30 v=0.1.3-beta.1 v=0.1.3+x v=0.1.3.4 v=0.1.3."
+    assert changed(places("'v={version}'"), AFTER, [("a", text)])? == "a: v=0.1.30 v=0.1.3-beta.1 v=0.1.3+x v=0.1.3.4 v=0.1.4."
+    assert changed(places("'{version}'"), AFTER, [("a", "10.1.3 0.0.1.3 v0.1.3 0.1.3")])? == "a: 10.1.3 0.0.1.3 v0.1.4 0.1.4"
+    assert refused(places("'v={version}'"), AFTER, [("a", "v=0.1.30")]) == "a doesn't have `v=0.1.3`"
+}
+
+test "two texts can find the same version" {
+    assert changed(places("['v={version}', '={version}']"), AFTER, [("a", "v=0.1.3 w=0.1.3")])? == "a: v=0.1.4 w=0.1.4"
+}
+
+test "every text has to be in every file" {
+    let config = "${places("['v={version}', 'w={version}']")}[[files]]\npath = 'c/*'\ntext = '{version}'"
+    assert refused(config, AFTER, [("a", "v=0.1.3"), ("a2", "w=0.1.3")]) ==
+        "a doesn't have `w=0.1.3`\na2 doesn't have `v=0.1.3`\nbirgus.toml: no file matches `c/*`"
+}
+
+test "without a release, any version is the old one" {
+    assert changed(places("'v={version}'"), "feat: a", [("a", "v=0.0.0-dev.1 v=1.2.3 v=x")])? == "a: v=0.1.0 v=0.1.0 v=x"
+    assert changed(places("'v={version}-alpine'"), "feat: a", [("a", "v=0.0.0-alpine")])? == "a: v=0.1.0-alpine"
+    assert refused(places("'v={version}'"), "feat: a", [("a", "v=x")]) == "a doesn't have `v={version}` with a version in it"
+}
+
+test "a file that has the new version already isn't changed" {
+    assert changed(places("'v={version}'"), "feat: a", [("a", "v=0.1.0"), ("a2", "v=0.0.1")])? == "a2: v=0.1.0"
+}
+
+test "only stable releases change a stable file" {
+    let both = "[[files]]\npath = 'a'\ntext = 'v={version}'\n[[files]]\npath = 'b'\ntext = 'v={version}'\nstable = true\n"
+    let start = "feat: a\ntag v0.1.3\nfix: b\ntag v0.1.4-beta.1\nfix: c"
+    let files = [("a", "v=0.1.4-beta.1"), ("b", "v=0.1.3")]
+    assert changed("prerelease = 'beta'\n${both}", start, files)? == "a: v=0.1.4-beta.2"
+    assert changed(both, start, files)? == "a: v=0.1.4 / b: v=0.1.4"
+    assert changed(both, "feat: a\ntag v0.1.0-beta.1", [("a", "v=0.1.0-beta.1"), ("b", "v=0.0.9")])? == "a: v=0.1.0 / b: v=0.1.0"
+}
+
+test "the release takes the next version out of the configuration" {
+    assert changed("# Ours\nnext = '1.0.0' # soon\ndraft = true\n", AFTER, [])? == "birgus.toml: # Ours\ndraft = true\n"
+    let named = "[packages.\"a.b\"]\npaths = ['a']\nnext = '1.0.0'\n"
+    assert changed(named, "feat: a", [])? == "birgus.toml: [packages.\"a.b\"]\npaths = ['a']\n"
+}
+
+test "two packages can write in the same file" {
+    let config = "[packages.a]\npaths = ['a']\nchangelog = 'a/CHANGELOG.md'\n[[packages.a.files]]\npath = 'lock'\ntext = 'a={version}'\n[packages.b]\npaths = ['b']\nchangelog = 'b/CHANGELOG.md'\n[[packages.b.files]]\npath = 'lock'\ntext = "
+    let start = "feat: a | a b\ntag a-v1.0.0\ntag b-v1.0.0\nfix: b | a b\nfeat: c | b"
+    assert changed("${config}'b={version}'", start, [("lock", "b=1.0.0 a=1.0.0")])? == "lock: b=1.1.0 a=1.0.1"
+    assert refused("${config}'={version}'", start, [("lock", "b=1.0.0 a=1.0.0")]) ==
+        "birgus.toml: two packages write their version in the same place, 1.0.1 and 1.1.0"
+}
+
+test "the changelog and the notes change too" {
+    let config = read_config("")?
+    let repository = history("feat: a | a +.changes/a.md")
+    repository.notes = [note(".changes/a.md", "More.")]
+    let plan = make_plan(config, repository)?
+    let changes = release_changes(config, repository, plan, [0], Map.new<str, str>(), "", "2027-01-04")?
+    assert [change.path.clone() for change in changes] == [".changes/a.md", "CHANGELOG.md"]
+    assert changes[0].before == .Some("More.") && changes[0].after.is_none()
+    assert changes[1].before.is_none() && (changes[1].after ?? "").starts_with("# Changelog\n\n## 0.1.0 (2027-01-04)\n")
+}
+
+test "a file that isn't wanted isn't read" {
+    let config = read_config(places("'{version}'"))?
+    assert files_to_read(config, ["a", "ab", "b", "c/a", "birgus.toml", "CHANGELOG.md"]) == ["a", "ab", "birgus.toml", "CHANGELOG.md"]
+}
+
+test "the versions in the files can be checked without a release" {
+    let unit = read_config("[[files]]\npath = 'a'\ntext = 'v={version}'\n[[files]]\npath = 'a'\ntext = 's={version}'\nstable = true\n")?.packages[0].clone()
+    let files = Map.new<str, str>()
+    files.insert("a", "v=0.2.0-beta.1 s=0.1.0")
+    let beta = read_version("0.2.0-beta.1")
+    let stable = read_version("0.1.0")
+    assert check_files(unit, files, beta, stable).is_empty()
+    assert check_files(unit, files, .None, .None).is_empty()
+    assert [problem.text.clone() for problem in check_files(unit, files, stable, beta)] == ["a doesn't have `v=0.1.0`", "a doesn't have `s=0.2.0-beta.1`"]
+}

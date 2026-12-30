@@ -1,0 +1,61 @@
+/// The entry of a release in the changelog, which is also the text of the release on GitHub.
+namespace release
+
+/// Writes an entry, from its heading to its last line. `link` is the address of the repository, such as
+/// `https://github.com/hemocyte/limulus`, or empty if there's none.
+pub fn write_entry(unit: Unit, release: Release, link: str, date: str) -> str {
+    let heading = "${release.version}"
+    if !link.is_empty() && !release.since.is_empty() { heading = "[${heading}](${link}/compare/${release.since}...${release.tag})" }
+    let out = "## ${heading} (${date})\n${hidden_comment(release.read)}\n"
+    for (section, name) in [
+        (Section.Breaking, "⚠ BREAKING CHANGES"),
+        (.Features, "Features"),
+        (.Fixes, "Bug Fixes"),
+        (.Performance, "Performance Improvements"),
+    ] {
+        let lines = [write_item(item, link) for item in release.items if item.section == section]
+        push_section(mut out, name, lines)
+    }
+    push_section(mut out, "Dependencies", ["* Update ${update.name} to ${update.version}" for update in release.updates])
+    if release.items.is_empty() && release.updates.is_empty() {
+        let last = if release.version.is_stable() { release.previous_stable.clone() } else { release.previous.clone() }
+        let line = if last is .Some(version) { "No changes since ${version}." } else { "First release." }
+        out.push("\n${line}\n")
+    }
+    out
+}
+
+/// Puts an entry above the ones in a changelog, which may be empty.
+pub fn add_entry(changelog: str, entry: str) -> str {
+    let headings = read_headings(changelog)
+    let line = if changelog.contains("\r\n") { "\r\n" } else { "\n" }
+    let fresh = entry.replace("\n", line)
+    if headings.is_empty() {
+        let start = if changelog.trim().is_empty() { "# Changelog" } else { changelog.trim() }
+        return "${start}${line}${line}${fresh}"
+    }
+    let at = headings[0].at
+    "${changelog[..at]}${fresh}${line}${changelog[at..]}"
+}
+
+priv fn push_section(mut out: str, name: str, lines: Vec<str>) {
+    if lines.is_empty() { return }
+    out.push("\n### ${name}\n\n${std.text.join(lines, "\n").trim()}\n")
+}
+
+priv fn write_item(item: Item, link: str) -> str {
+    let scope = if item.scope.is_empty() { "" } else { "**${item.scope}:** " }
+    let short = item.commit[..std.num.min(7, item.commit.len())]
+    let number = ""
+    if !item.number.is_empty() {
+        number = if link.is_empty() { " (#${item.number})" } else { " ([#${item.number}](${link}/issues/${item.number}))" }
+    }
+    let commit = if link.is_empty() { "(${short})" } else { "([${short}](${link}/commit/${item.commit}))" }
+    let out = "* ${scope}${escape_line(item.text)}${number} ${commit}"
+    if !item.note.is_empty() {
+        out.push("\n")
+        for line in escape_note(item.note).split("\n") { out.push(if line.trim().is_empty() { "\n" } else { "\n  ${line}" }) }
+        out.push("\n")
+    }
+    out
+}

@@ -1,0 +1,136 @@
+/// Makes the texts that people wrote safe for Markdown on GitHub: no HTML, and no `@name` that notifies somebody.
+///
+/// Code stays as it is, because `&lt;` would show up in it. But if there's any doubt about where GitHub sees code,
+/// everything is escaped. Then the worst that can happen is a visible `&lt;`.
+namespace release
+
+/// Escapes a single line, such as a title.
+pub fn escape_line(line: str) -> str {
+    let clean = line.replace("\r", " ").replace("\n", " ")
+    escape(clean, is_clear(clean))
+}
+
+/// Escapes a note, which can have several paragraphs and blocks of code.
+pub fn escape_note(note: str) -> str {
+    let text = note.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = text.split("\n")
+    let fences = find_fences(lines)
+    let spans = fences.is_some()
+    if fences is .Some(inside) {
+        for i in 0..lines.len() {
+            if !inside[i] && !is_clear(lines[i]) { spans = false }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let is_code = if fences is .Some(inside) { inside[i] } else { false }
+        out.push(if is_code { lines[i].clone() } else { escape(lines[i], spans) })
+    }
+    std.text.join(out, "\n")
+}
+
+/// Which lines are in a block of code between two fences. There's no answer if a fence is indented or in a list, or if
+/// one is never closed.
+priv fn find_fences(lines: [str]) -> Option<Vec<bool>> {
+    let out: Vec<bool> = []
+    let open: u64 = 0
+    let mark: u8 = '`'
+    for line in lines {
+        if open > 0 {
+            out.push(true)
+            if closes(line, mark, open) { open = 0 }
+            continue
+        }
+        let is_fence = line.starts_with("```") || line.starts_with("~~~")
+        if is_fence {
+            mark = line.byte(0)
+            open = run_length(line, 0)
+            if mark == '`' && line[open..].contains("`") { return .None }
+        } else if line.contains("```") || line.contains("~~~") {
+            return .None
+        }
+        out.push(is_fence)
+    }
+    if open > 0 { .None } else { .Some(out) }
+}
+
+priv fn closes(line: str, mark: u8, open: u64) -> bool {
+    let at: u64 = 0
+    while at < line.len() && at < 3 && line.byte(at) == ' ' { at = at + 1 }
+    if at == line.len() || line.byte(at) != mark { return false }
+    let length = run_length(line, at)
+    length >= open && line[at + length..].trim().is_empty()
+}
+
+/// How often the byte at `at` is repeated.
+priv fn run_length(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() && text.byte(end) == text.byte(at) { end = end + 1 }
+    end - at
+}
+
+/// Whether every backtick on a line belongs to a pair on the same line. Then other lines can't change what's code.
+priv fn is_clear(line: str) -> bool {
+    if line.contains("\\`") { return false }
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) != '`' {
+            at = at + 1
+            continue
+        }
+        let .Some(end) = span_end(line, at) else { return false }
+        // In a table, `|` splits the cell before GitHub looks for code.
+        if line[at..end].contains("|") { return false }
+        at = end
+    }
+    true
+}
+
+/// Where the code that starts with the backticks at `at` ends.
+priv fn span_end(line: str, at: u64) -> Option<u64> {
+    let length = run_length(line, at)
+    let next = at + length
+    while next < line.len() {
+        if line.byte(next) != '`' {
+            next = next + 1
+            continue
+        }
+        let other = run_length(line, next)
+        next = next + other
+        if other == length { return .Some(next) }
+    }
+    .None
+}
+
+priv fn escape(line: str, spans: bool) -> str {
+    let out = ""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < line.len() {
+        let byte = line.byte(at)
+        if byte == '`' && spans && span_end(line, at) is .Some(end) {
+            at = end
+            continue
+        }
+        let safe = match byte {
+            '<' => "&lt;"
+            '&' if at + 1 < line.len() && (line.byte(at + 1) == '#' || std.text.is_ascii_alnum(line.byte(at + 1))) => "&amp;"
+            // A space without a width. `actions/checkout@v4` and email addresses don't notify anybody.
+            '@' if starts_name(line, at) => "@&#8203;"
+            _ => ""
+        }
+        at = at + 1
+        if !safe.is_empty() {
+            out.push(line[from..at - 1])
+            out.push(safe)
+            from = at
+        }
+    }
+    out.push(line[from..])
+    out
+}
+
+priv fn starts_name(line: str, at: u64) -> bool {
+    if at + 1 == line.len() || !std.text.is_ascii_alnum(line.byte(at + 1)) { return false }
+    at == 0 || !std.text.is_ascii_alnum(line.byte(at - 1))
+}

@@ -1,0 +1,189 @@
+/// What a release pull request changes in the files of a repository.
+namespace release
+
+pub const CONFIG: str = "birgus.toml"
+
+/// A file before and after. There's no text before for a new file, and none after for a deleted one.
+pub struct Change {
+    pub path: str
+    pub before: Option<str>
+    pub after: Option<str>
+}
+
+/// A version inside a file, and what goes there instead.
+priv struct Span {
+    from: u64
+    to: u64
+    version: str
+}
+
+/// The files that Birgus has to read, out of all paths in the repository.
+pub fn files_to_read(config: Config, paths: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in paths {
+        let wanted = path == CONFIG
+        for unit in config.packages {
+            if path == unit.changelog { wanted = true }
+            for place in unit.files {
+                if matches(place.path, path) { wanted = true }
+            }
+        }
+        if wanted { out.push(path.clone()) }
+    }
+    out
+}
+
+/// Everything that the release pull request for some packages changes, in the order of the paths. `files` has the texts
+/// of the files that `files_to_read` asks for.
+pub fn release_changes(
+    config: Config,
+    repository: Repository,
+    plan: [Outlook],
+    packages: Vec<u64>,
+    files: Map<str, str>,
+    link: str,
+    date: str,
+) -> Vec<Change> fails { Problem } {
+    let after = Map.new<str, str>()
+    // All versions are found in the files as they are now, so that one change can't get in the way of another.
+    let spans = Map.new<str, Vec<Span>>()
+    let problems: Vec<Problem> = []
+    for outlook in plan {
+        if !packages.contains(outlook.package) { continue }
+        let .Some(release) = outlook.release else { continue }
+        for place in config.packages[outlook.package].files {
+            if place.stable && !release.version.is_stable() { continue }
+            if place.stable {
+                find_place(place, files, release.previous_stable, release.version, mut spans, mut problems)
+            } else {
+                find_place(place, files, release.previous, release.version, mut spans, mut problems)
+            }
+        }
+    }
+    if !problems.is_empty() { fail Problem { text: std.text.join([problem.text.clone() for problem in problems], "\n") } }
+    for path in spans.keys_view() { after.insert(path.clone(), replace_spans(files.get(path) ?? "", spans.get_cloned(path) ?? [])?) }
+    for outlook in plan {
+        if !packages.contains(outlook.package) { continue }
+        let .Some(release) = outlook.release else { continue }
+        let unit = config.packages[outlook.package]
+        let changelog = after.lookup(unit.changelog) ?? repository.changelogs[outlook.package].clone()
+        after.insert(unit.changelog.clone(), add_entry(changelog, write_entry(unit, release, link, date)))
+        if unit.next.is_some() {
+            let text = after.lookup(CONFIG) ?? files.lookup(CONFIG) ?? ""
+            let without = toml.delete_path(text, unit.next_key()) catch { problem => fail Problem { text: "birgus.toml: can't remove `next`: ${problem}" } }
+            after.insert(CONFIG.clone(), without)
+        }
+    }
+    let out: Vec<Change> = []
+    for path in after.keys_view() {
+        let change = Change { path: path.clone(), before: files.lookup(path), after: after.lookup(path) }
+        // A new repository can have the version of its first release from the start.
+        if change.before != change.after { out.push(change) }
+    }
+    for path in finished_notes(config, repository, plan, packages)? {
+        for note in repository.notes {
+            if note.path == path { out.push(Change { path: path.clone(), before: .Some(note.text.clone()), after: .None }) }
+        }
+    }
+    out.sort_by { (a: Change, b: Change) -> Ordering => a.path.cmp(b.path) }
+    out
+}
+
+/// Looks for the version texts of a package without changing them. `last` is the version that the files should have, and
+/// `stable` the one for files that only stable releases change. Without one, any version will do.
+pub fn check_files(unit: Unit, files: Map<str, str>, last: Option<Version>, stable: Option<Version>) -> Vec<Problem> {
+    let problems: Vec<Problem> = []
+    let spans = Map.new<str, Vec<Span>>()
+    let new = Version { major: 0, minor: 0, patch: 0 }
+    for place in unit.files {
+        if place.stable {
+            find_place(place, files, stable, new, mut spans, mut problems)
+        } else {
+            find_place(place, files, last, new, mut spans, mut problems)
+        }
+    }
+    problems
+}
+
+/// Finds the versions in every file of a place. Each file needs each text at least once.
+priv fn find_place(
+    place: Place,
+    files: Map<str, str>,
+    old: Option<Version>,
+    new: Version,
+    mut spans: Map<str, Vec<Span>>,
+    mut problems: Vec<Problem>,
+) {
+    let any = false
+    for path in files.keys_view() {
+        if !matches(place.path, path) { continue }
+        any = true
+        let text = files.lookup(path) ?? ""
+        let found = spans.lookup(path) ?? []
+        for wanted in place.texts {
+            let fresh = find_text(text, wanted, old)
+            if fresh.is_empty() {
+                let shown = if old is .Some(version) { "`${wanted.replace(HOLE, std.text.show(version))}`" } else { "`${wanted}` with a version in it" }
+                problems.push(Problem { text: "${path} doesn't have ${shown}" })
+            }
+            for (from, to) in fresh { found.push(Span { from, to, version: std.text.show(new) }) }
+        }
+        spans.insert(path.clone(), found)
+    }
+    if !any { problems.push(Problem { text: "birgus.toml: no file matches `${place.path}`" }) }
+}
+
+/// Where the versions inside a text such as `version: "{version}"` start and end.
+priv fn find_text(text: str, wanted: str, old: Option<Version>) -> Vec<(u64, u64)> {
+    let parts = (if text.contains("\r\n") { wanted.replace("\r\n", "\n").replace("\n", "\r\n") } else { wanted.clone() }).split(HOLE)
+    let before = parts[0]
+    let after = parts[1]
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        if before.is_empty() {
+            at = at + 1
+            // Not the end of a longer number, such as 0.1.3 in 10.1.3.
+            if !is_digit(text.byte(start)) || start > 0 && (is_digit(text.byte(start - 1)) || text.byte(start - 1) == '.') { continue }
+        } else {
+            start = text.find_from(before, at) catch { std.NotFound {} => break }
+            start = start + before.len()
+            at = start
+        }
+        let ends: Vec<u64> = []
+        if old is .Some(version) {
+            let shown = std.text.show(version)
+            if text[start..].starts_with(shown) { ends.push(start + shown.len()) }
+        } else if find_version(text, start) is .Some(found) {
+            ends = [found.end, found.core_end]
+        }
+        for end in ends {
+            if !text[end..].starts_with(after) || after.is_empty() && goes_on(text, end) { continue }
+            out.push((start, end))
+            break
+        }
+    }
+    out
+}
+
+priv fn replace_spans(text: str, spans: Vec<Span>) -> str fails { Problem } {
+    let sorted = spans.clone()
+    sorted.sort_by { (a: Span, b: Span) -> Ordering => a.from.cmp(b.from) }
+    let out = ""
+    let at: u64 = 0
+    let last = ""
+    for span in sorted {
+        if span.from < at {
+            // Two texts can find the same version.
+            if span.version == last { continue }
+            fail Problem { text: "birgus.toml: two packages write their version in the same place, ${last} and ${span.version}" }
+        }
+        out.push(text[at..span.from])
+        out.push(span.version)
+        at = span.to
+        last = span.version.clone()
+    }
+    out.push(text[at..])
+    out
+}

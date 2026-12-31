@@ -7,6 +7,7 @@ priv const HELP: str = "usage: birgus <command>
 
   check      check a pull request: its title, birgus.toml, and the versions in the files
   preview    print the next versions and changelogs, and change nothing
+  release    make the missing tags and releases, on main
   pr         open, update or close the release pull requests, on main
   --version  print the version of Birgus
   --help     print this
@@ -41,6 +42,11 @@ priv fn answer(args: Vec<str>, folder: str) -> Answer needs { std.sys.Process, s
         "preview" => {
             let text = try { preview(load(folder, .Folder)?)? } catch { release.Problem { text } => return Answer { text: "birgus: ${plain(text)}\n", status: 1 } }
             Answer { text }
+        }
+        "release" => {
+            let lines: Vec<Line> = []
+            let done = try make_releases(folder, mut lines)
+            report("Tags and releases", lines, move done)
         }
         "pr" => {
             let lines: Vec<Line> = []

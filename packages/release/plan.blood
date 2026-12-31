@@ -246,7 +246,7 @@ priv fn start_after(done: Done, headings: [Heading], positions: Map<str, u64>, u
 }
 
 /// The new versions of the packages that this one depends on. `own` is its own last release, which already lists the
-/// versions that were released together with it. The first release lists none.
+/// versions that were released together with it. The first release lists none, and nothing has to make up for that.
 priv fn find_updates(
     config: Config,
     package: u64,
@@ -257,6 +257,8 @@ priv fn find_updates(
 ) -> Vec<Update> {
     let out: Vec<Update> = []
     let .Some(own_at) = own else { return out }
+    let start = from
+    if [done.at for done in past[package] if done.at < own_at].is_empty() { start = std.num.max(from, own_at + 1) }
     for name in config.packages[package].depends {
         let .Some(other) = find_unit(config, name) else { continue }
         let found: Option<Version> = .None
@@ -265,7 +267,7 @@ priv fn find_updates(
                 if outlook.package == other && outlook.release is .Some(release) { found = .Some(release.version.clone()) }
             }
         }
-        if found is .None { found = newest([done.clone() for done in past[other] if done.at >= from && done.at != own_at]) }
+        if found is .None { found = newest([done.clone() for done in past[other] if done.at >= start && done.at != own_at]) }
         if found is .Some(version) { out.push(Update { name: name.clone(), version: version.clone() }) }
     }
     out

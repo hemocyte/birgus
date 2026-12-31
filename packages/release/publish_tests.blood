@@ -1,0 +1,61 @@
+namespace release
+
+priv const TWO_ENTRIES: str = "# Changelog
+
+Ours.
+
+## [0.2.0-beta.1](https://x/compare/v0.1.0...v0.2.0-beta.1) (2027-01-04)
+<!-- birgus: c4 -->
+
+### Features
+
+* new
+
+## 0.1.0 (2027-01-01)
+
+* old
+"
+
+test "the entry at the top" {
+    assert top_entry("").is_none() && top_entry("# Changelog\n").is_none()
+    let .Some(top) = top_entry(TWO_ENTRIES) else { assert false; return }
+    assert "${top.version} ${top.read}" == "0.2.0-beta.1 c4"
+    assert top.text == "## [0.2.0-beta.1](https://x/compare/v0.1.0...v0.2.0-beta.1) (2027-01-04)\n<!-- birgus: c4 -->\n\n### Features\n\n* new"
+    let .Some(last) = top_entry("## 0.1.0 (2027-01-01)\r\n\r\n* old\r\n") else { assert false; return }
+    assert last.read.is_empty() && last.text == "## 0.1.0 (2027-01-01)\n\n* old"
+}
+
+test "the text of a release remembers its run" {
+    let text = release_text("## 0.1.0\n\n* a", "52", "https://x/CHANGELOG.md")
+    assert text == "## 0.1.0\n\n* a\n\n<!-- birgus-run: 52 -->\n"
+    // As GitHub gives it back.
+    assert read_run(text.trim().replace("\n", "\r\n")) == "52"
+    assert read_run(release_text("* a", "", "")).is_empty()
+    assert read_run("").is_empty() && read_run("<!-- birgus-run: 52 -->\nMine").is_empty()
+    assert read_run(release_text("* a <!-- birgus-run: 1 -->", "52", "")) == "52"
+}
+
+test "a long entry loses its end" {
+    let long = release_text(std.text.join(["* é" for i in 0u64..40000u64], "\n"), "52", "https://x/CHANGELOG.md")
+    assert long.len() < 120100 && long.ends_with("* é\n\nThe rest is in [the changelog](https://x/CHANGELOG.md).\n\n<!-- birgus-run: 52 -->\n")
+}
+
+test "names, and which release is the latest" {
+    let one = read_config("")?.packages[0].clone()
+    let .Some(stable) = read_version("1.2.0") else { assert false; return }
+    let .Some(beta) = read_version("1.2.0-beta.1") else { assert false; return }
+    assert release_name(one, stable) == "v1.2.0"
+    assert is_latest(one, stable) && !is_latest(one, beta)
+    let two = read_config("[packages.a]\npaths = ['a/**']\n[packages.b]\npaths = ['b/**']\nlatest = true")?
+    assert release_name(two.packages[0], beta) == "a 1.2.0-beta.1"
+    assert !is_latest(two.packages[0], stable) && is_latest(two.packages[1], stable) && !is_latest(two.packages[1], beta)
+}
+
+test "changes that an outdated pull request didn't list" {
+    let config = read_config("[packages.a]\npaths = ['a/**']\n[packages.b]\npaths = ['b/**']")?
+    let repository = history("feat: one | a/x\nfix: late | a/x\ndocs: late | a/x\nfix: other | b/x\nfeat: gone | a/x\nrevert: feat: gone | a/x\nchore: release a 0.1.0 | a/x\nfix: after | a/x")
+    assert [item.text.clone() for item in find_late(config, 0, repository, "c1", "c7")?] == ["late"]
+    assert find_late(config, 0, repository, "c6", "c7")?.is_empty()
+    // An entry without a hidden comment.
+    assert find_late(config, 0, repository, "", "c7")?.is_empty()
+}

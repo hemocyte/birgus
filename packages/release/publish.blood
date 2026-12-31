@@ -1,0 +1,62 @@
+/// What a release on GitHub has, once its pull request is merged.
+namespace release
+
+/// The entry at the top of a changelog.
+pub struct Entry {
+    pub version: Version
+    /// The last commit that it covers, or empty if release-please or a person wrote it.
+    pub read: str
+    /// From its heading to its last line.
+    pub text: str
+}
+
+pub fn top_entry(changelog: str) -> Option<Entry> {
+    let headings = read_headings(changelog)
+    if headings.is_empty() { return .None }
+    let end = if headings.len() > 1 { headings[1].at } else { changelog.len() }
+    let text = changelog[headings[0].at..end].trim().replace("\r\n", "\n")
+    .Some(Entry { version: headings[0].version.clone(), read: headings[0].read.clone(), text })
+}
+
+/// What GitHub calls a release: `cli 1.2.0`, or its tag if the repository has one version.
+pub fn release_name(unit: Unit, version: Version) -> str {
+    if unit.name.is_empty() { unit.tag_of(version) } else { "${unit.name} ${version}" }
+}
+
+/// Whether GitHub shows a release as "Latest".
+pub fn is_latest(unit: Unit, version: Version) -> bool { version.is_stable() && (unit.name.is_empty() || unit.latest) }
+
+priv const RUN: str = "<!-- birgus-run: "
+
+/// GitHub allows 125,000 characters.
+priv const RELEASE_LIMIT: u64 = 120000
+
+/// The text of a release, with the workflow run that made it in a hidden comment. `run` is empty outside a workflow, and
+/// `changelog` is the address of the whole entry.
+pub fn release_text(entry: str, run: str, changelog: str) -> str {
+    let text = shorten(entry, RELEASE_LIMIT, "The rest is in [the changelog](${changelog}).")
+    if run.is_empty() { "${text}\n" } else { "${text}\n\n${RUN}${run} -->\n" }
+}
+
+/// The workflow run that made a release, from its text. Empty if there's none.
+pub fn read_run(text: str) -> str {
+    let lines = text.trim().split("\n")
+    let last = lines[lines.len() - 1].trim()
+    if !last.starts_with(RUN) || !last.ends_with(" -->") { return "" }
+    last[RUN.len()..].clone().replace(" -->", "")
+}
+
+/// The changes that a release has but doesn't list, because they landed just before somebody merged an outdated pull
+/// request. `read` is the last commit that its entry covers, and `released` the release commit.
+pub fn find_late(config: Config, package: u64, repository: Repository, read: str, released: str) -> Vec<Item> fails { Problem } {
+    let from: Option<u64> = .None
+    let commits: Vec<Commit> = []
+    for commit in repository.commits {
+        if commit.hash == released { break }
+        commits.push(commit.clone())
+        if commit.hash == read { from = .Some(commits.len()) }
+    }
+    let .Some(start) = from else { return [] }
+    let notes = place_notes(config, commits, repository.notes)?
+    read_changes(config, package, commits, notes, start).items
+}

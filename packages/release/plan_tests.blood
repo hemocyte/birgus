@@ -336,3 +336,13 @@ test "dependencies between prereleases" {
     let only_cli = "${RELEASED}fix: b | cli/b\nchore: release\ntag cli-v1.0.1-beta.1\nfix: c | core/c\nchore: release\ntag core-v1.0.1\nchore: release\ntag cli-v1.0.1-beta.2\n"
     assert next(separate(TWO), only_cli) == "cli 1.0.1: fix b; core 1.0.1"
 }
+
+test "the first release doesn't have to list a dependency that was released just before it" {
+    let repository = history("feat: a | core/a cli/a\nchore: release core | core/a\ntag core-v0.1.0\nchore: release cli | cli/a\ntag cli-v0.1.0")
+    // Its pull request was outdated, so it only covers the first commit.
+    repository.changelogs = ["", "## 0.1.0\n<!-- birgus: c1 -->", ""]
+    assert told(read_config(separate(TWO))?, repository) == ""
+    let later = history("feat: a | core/a cli/a\ntag cli-v0.0.1\nchore: release core | core/a\ntag core-v0.1.0\nchore: release cli | cli/a\ntag cli-v0.1.0")
+    later.changelogs = ["", "## 0.1.0\n<!-- birgus: c1 -->", ""]
+    assert told(read_config(separate(TWO))?, later) == "cli 0.1.1: core 0.1.0"
+}

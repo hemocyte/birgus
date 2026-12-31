@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs `birgus pr` against a GitHub that this script plays itself.
+"""Runs `birgus pr` and `birgus release` against a GitHub that this script plays itself.
 
     scripts/simulate            every scenario
     scripts/simulate closed     the ones with this in their name
@@ -82,6 +82,13 @@ def answer_request(store, state, method, path, body):
             old, new = names.split("...")
             is_older = subprocess.run([*GIT, "-C", str(store), "merge-base", "--is-ancestor", old, new]).returncode == 0
             return {"status": "ahead" if is_older else "diverged"}
+        case "GET", ["releases"]:
+            return state["releases"]
+        case "POST", ["releases"]:
+            if git(store, "tag", "--list", body["tag_name"]) == "":
+                raise Refused("Validation Failed (HTTP 422)")
+            state["releases"].insert(0, {**body, "html_url": f"https://github.com/{REPOSITORY}/releases/{len(state['releases'])}"})
+            return state["releases"][0]
         case "GET", ["pulls"]:
             return [pull for pull in state["pulls"] if pull["state"] == "open"]
         case "POST", ["pulls"]:
@@ -157,10 +164,11 @@ class World:
     def __init__(self, folder, mode):
         self.folder = pathlib.Path(folder)
         self.store = self.folder / "git"
+        self.runs = 0
         self.number = 0
         (self.folder / "bin").mkdir()
         (self.folder / "bin/gh").symlink_to(pathlib.Path(__file__).resolve())
-        self.save({"pulls": [], "changes": 0, "stop_at": 0, "log": []})
+        self.save({"releases": [], "pulls": [], "changes": 0, "stop_at": 0, "log": []})
         git(self.folder, "init", "--quiet", "--bare", "--initial-branch", "main", str(self.store))
         self.merge("chore: start", {"birgus.toml": CONFIG.format(mode=mode), "core/version": "core 0.0.0\n", "cli/version": "cli 0.0.0\n"})
 
@@ -200,19 +208,26 @@ class World:
         git(work, "push", "--quiet", "origin", f"HEAD:{branch}")
         return git(work, "rev-parse", "HEAD")
 
-    def run(self, command, commit=None, fails=False):
-        """Runs Birgus in a new checkout, as a job of the workflow, and gives what it says."""
+    def run(self, command, commit=None, run=None, event="push", attempt=1, fails=False):
+        """Runs Birgus in a new checkout, as a job of the workflow, and gives what it says and its outputs."""
         work = self.checkout()
         if commit:
             git(work, "checkout", "--quiet", commit)
+        if run is None:
+            self.runs += 1
+            run = self.runs
+        summary, outputs = work / ".git/summary", work / ".git/outputs"
         env = {
             **os.environ, "PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "SIMULATED_GITHUB": str(self.folder),
             "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SERVER_URL": "https://github.com",
-            "GITHUB_STEP_SUMMARY": str(work / ".git/summary"),
+            "GITHUB_RUN_ID": str(run), "GITHUB_SHA": git(work, "rev-parse", "HEAD"), "GITHUB_EVENT_NAME": event,
+            "GITHUB_RUN_ATTEMPT": str(attempt), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(outputs),
         }
         done = subprocess.run([str(pathlib.Path(__file__).resolve().parent.parent / "build/birgus"), command], cwd=work, env=env, capture_output=True, text=True)
         said = done.stdout + done.stderr
         same(done.returncode, 1 if fails else 0, said)
+        lines = outputs.read_text().splitlines() if outputs.exists() else []
+        self.outputs = dict(line.split("=", 1) for line in lines)
         return said
 
     def pulls(self):
@@ -400,12 +415,220 @@ def names_and_html_in_titles(world):
             raise AssertionError(body)
 
 
+# Tags and releases.
+
+
+def release_branches(world, *packages):
+    return ["birgus/release"] if world.mode == "single" else [f"birgus/release-{package}" for package in packages]
+
+
+def tags(world):
+    return dict(line.split() for line in git(world.store, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/tags").splitlines())
+
+
+def releases(world):
+    return sorted((release["name"], release["tag_name"], release["draft"], release["prerelease"], release["make_latest"]) for release in world.state()["releases"])
+
+
+def first_release(world):
+    """Both packages at 0.1.0, with a published release."""
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    world.run("pr")
+    for branch in release_branches(world, "core", "cli"):
+        world.merge_release(branch)
+    world.run("release")
+    state = world.state()
+    for release in state["releases"]:
+        release["draft"] = False
+    world.save(state)
+
+
+CORE = {"package": "core", "version": "0.1.0", "tag": "core-v0.1.0", "prerelease": False, "latest": False}
+CLI = {"package": "cli", "version": "0.1.0", "tag": "cli-v0.1.0", "prerelease": False, "latest": True}
+
+
+@scenario("single")
+def a_release(world):
+    has(world.run("release"), "Every version has its tag and release already.")
+    same(world.outputs, {"releases": "[]", "tag": ""})
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    world.run("pr")
+    commit = world.merge_release()
+    has(world.run("release", run=50), "Made the draft of the release core 0.1.0: https://github.com/example/pair/releases/0")
+    same(tags(world), {"core-v0.1.0": commit, "cli-v0.1.0": commit})
+    same(releases(world), [("cli 0.1.0", "cli-v0.1.0", True, False, "true"), ("core 0.1.0", "core-v0.1.0", True, False, "false")])
+    same(json.loads(world.outputs["releases"]), [CORE, CLI])
+    same(world.outputs["tag"], "")
+    text = world.state()["releases"][1]["body"]
+    has(text, "## 0.1.0 (")
+    has(text, "* both ([#2]")
+    has(text, "\n\n<!-- birgus-run: 50 -->\n")
+    # The same run again, and then another one.
+    has(world.run("release", run=50), "Every version has its tag and release already.")
+    same(json.loads(world.outputs["releases"]), [CORE, CLI])
+    world.run("release")
+    same(world.outputs["releases"], "[]")
+    has(world.run("pr"), "Nothing to release.")
+
+
+@scenario("single", "separate")
+def another_commit_lands_before_the_tag(world):
+    world.merge("feat: one", {"core/a": "1"})
+    world.run("pr")
+    commit = world.merge_release(release_branches(world, "core")[0])
+    world.merge("feat: two", {"core/b": "1"})
+    world.merge("docs: old entry", {"core/CHANGELOG.md": world.show("core/CHANGELOG.md", "main") + "\nThe end.\n"})
+    world.run("release")
+    same(tags(world), {"core-v0.1.0": commit})
+    has(world.run("pr"), "chore: release core 0.2.0")
+
+
+@scenario("single", "separate")
+def an_outdated_pull_request(world):
+    world.merge("feat: one", {"core/a": "1"})
+    world.run("pr")
+    world.merge("fix: late", {"core/b": "1"})
+    world.merge("docs: nothing", {"core/README.md": "1"})
+    commit = world.merge_release(release_branches(world, "core")[0])
+    said = world.run("release")
+    has(said, "::warning::core 0.1.0 has \"late\" (")
+    same(said.count("::warning::"), 1)
+    same(tags(world), {"core-v0.1.0": commit})
+    has(world.run("pr"), "Opened #101: chore: release core 0.1.1")
+    has(world.show("core/CHANGELOG.md", release_branches(world, "core")[0]), "* late ([#3]")
+
+
+@scenario("single", "separate")
+def stopped_between_two_packages(world):
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    world.run("pr")
+    for branch in release_branches(world, "core", "cli"):
+        commit = world.merge_release(branch)
+    # After the tag and the release of the first one.
+    world.stop_at(3)
+    said = world.run("release", run=50, fails=True)
+    has(said, "Made the tag core-v0.1.0")
+    has(said, "::error::GitHub refused to make the tag cli-v0.1.0 on " + commit)
+    same(list(tags(world)), ["core-v0.1.0"])
+    said = world.run("release", run=50, attempt=2)
+    same("core" in said, False, said)
+    same(len(world.state()["releases"]), 2)
+    same(json.loads(world.outputs["releases"]), [CORE, CLI])
+
+
+@scenario("single", "separate")
+def a_tag_without_a_release(world):
+    world.merge("feat: one", {"core/a": "1"})
+    world.run("pr")
+    world.merge_release(release_branches(world, "core")[0])
+    world.stop_at(2)
+    has(world.run("release", run=50, fails=True), "::error::GitHub refused repos/example/pair/releases")
+    same((list(tags(world)), world.state()["releases"]), (["core-v0.1.0"], []))
+    has(world.run("release", run=50, attempt=2), "Made the draft of the release core 0.1.0")
+    same(json.loads(world.outputs["releases"]), [CORE])
+    # Somebody deletes the draft, because its code is wrong. The run of the fix leaves it like that.
+    state = world.state()
+    state["releases"] = []
+    world.save(state)
+    world.merge("fix: one", {"core/a": "2"})
+    has(world.run("release"), "::warning::core-v0.1.0 has no release.")
+    same((world.state()["releases"], world.outputs["releases"]), ([], "[]"))
+    has(world.run("pr"), "chore: release core 0.1.1")
+    has(world.run("release", event="workflow_dispatch"), "Made the draft of the release core 0.1.0")
+
+
+@scenario("single", "separate")
+def a_later_run_stops_after_the_tag(world):
+    world.merge("feat: one", {"core/a": "1"})
+    world.run("pr")
+    world.merge_release(release_branches(world, "core")[0])
+    world.merge("docs: more", {"core/README.md": "1"})
+    world.stop_at(2)
+    world.run("release", run=50, fails=True)
+    has(world.run("release", run=50, attempt=2), "Made the draft of the release core 0.1.0")
+    same(json.loads(world.outputs["releases"]), [CORE])
+
+
+@scenario("separate")
+def two_right_after_each_other(world):
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    world.run("pr")
+    core = world.merge_release("birgus/release-core")
+    cli = world.merge_release("birgus/release-cli")
+    # The run of the first one already sees both.
+    world.run("release")
+    same(tags(world), {"core-v0.1.0": core, "cli-v0.1.0": cli})
+    same(json.loads(world.outputs["releases"]), [CORE, CLI])
+    world.run("release")
+    same(world.outputs["releases"], "[]")
+    has(world.run("pr"), "Nothing to release.")
+
+
+@scenario("single", "separate")
+def a_prerelease_and_then_a_stable_one(world):
+    first_release(world)
+    beta = CONFIG.format(mode=world.mode).replace('latest = true', 'latest = true\nprerelease = "beta"')
+    world.merge("feat(cli): new", {"cli/b": "1", ".changes/new.md": "A note.", "birgus.toml": beta})
+    world.run("pr")
+    world.merge_release(release_branches(world, "cli")[0])
+    world.run("release")
+    same(json.loads(world.outputs["releases"]), [{"package": "cli", "version": "0.2.0-beta.1", "tag": "cli-v0.2.0-beta.1", "prerelease": True, "latest": False}])
+    same(releases(world)[1], ("cli 0.2.0-beta.1", "cli-v0.2.0-beta.1", True, True, "false"))
+    same(world.show(".changes/new.md", "main"), "A note.")
+    world.merge("chore: leave beta", {"birgus.toml": CONFIG.format(mode=world.mode)})
+    world.run("pr")
+    world.merge_release(release_branches(world, "cli")[0])
+    world.run("release")
+    same(json.loads(world.outputs["releases"]), [{**CLI, "version": "0.2.0", "tag": "cli-v0.2.0"}])
+    text = world.state()["releases"][0]["body"]
+    has(text, "* **cli:** new ")
+    has(text, "\n  A note.\n")
+    has(git(world.store, "ls-tree", "-r", "--name-only", "main"), "cli/a")
+    same(git(world.store, "ls-tree", "-r", "--name-only", "main", ".changes"), "")
+
+
+@scenario("single", "separate")
+def core_and_then_cli(world):
+    first_release(world)
+    world.merge("feat: new", {"core/b": "1"})
+    has(world.run("pr"), "chore: release core 0.2.0, cli 0.1.1" if world.mode == "single" else "chore: release core 0.2.0")
+    if world.mode == "separate":
+        same(list(world.pulls()), ["birgus/release-core"])
+        world.merge_release("birgus/release-core")
+        world.run("release")
+        has(world.run("pr"), "chore: release cli 0.1.1")
+        has(world.show("cli/CHANGELOG.md", "birgus/release-cli"), "* Update core to 0.2.0")
+
+
+@scenario("single")
+def without_drafts(world):
+    world.merge("feat: one", {"core/a": "1", "birgus.toml": CONFIG.format(mode="single").replace("draft = true\n", "")})
+    world.run("pr")
+    world.merge_release()
+    has(world.run("release", run=50), "Made the release core 0.1.0")
+    # It's published already, but the next jobs may still have work.
+    world.run("release", run=50)
+    same(json.loads(world.outputs["releases"]), [CORE])
+
+
+@scenario("single")
+def one_version(world):
+    world.merge("feat: one", {"birgus.toml": "[[files]]\npath = 'core/version'\ntext = 'core {version}'\n"})
+    world.run("pr")
+    world.merge_release()
+    world.run("release")
+    same(world.outputs["tag"], "v0.1.0")
+    same(releases(world), [("v0.1.0", "v0.1.0", False, False, "true")])
+
+
 @scenario("single")
 def not_on_main(world):
     world.merge("feat: one", {"core/a": "1"})
     world.run("pr")
     side = world.commit(world.checkout("birgus/release"), "side", "chore: not merged", {})
-    has(world.run("pr", commit=side, fails=True), "isn't on main, and Birgus only releases from there")
+    for command in ["release", "pr"]:
+        has(world.run(command, commit=side, fails=True), "isn't on main, and Birgus only releases from there")
+    same(tags(world), {})
 
 
 def main():

@@ -3,10 +3,10 @@
 Birgus is a release tool, written in [Blood](https://blood-lang.org). It checks the titles of pull requests, keeps a
 release pull request up to date, and makes the tags and GitHub releases when that's merged.
 
-**It isn't ready to use.** There's no release yet. [docs/plan.md](docs/plan.md)
-has what it will do, and in which order it gets built.
+It's new, and its first user is this repository. [docs/plan.md](docs/plan.md) explains how it works and what
+comes next.
 
-These commands work already, in a repository with a [`birgus.toml`](docs/plan.md#configuration):
+These are its commands, for a repository with a [`birgus.toml`](docs/plan.md#configuration):
 
 - `birgus preview` prints the next versions, the entries for the changelogs and every line that would change. It changes nothing.
 - `birgus check` checks `birgus.toml` and the versions in the files, and the title of a pull request if it's in
@@ -15,16 +15,14 @@ These commands work already, in a repository with a [`birgus.toml`](docs/plan.md
 - `birgus pr` opens, updates and closes the release pull requests, for the newest commit of `main`.
 
 The last two need the [GitHub CLI](https://cli.github.com). In a workflow, the [action](action.yml) runs these commands, and
-the [plan](docs/plan.md#in-a-workflow) shows how. Until there's a release, it needs a Birgus that you built yourself.
+the [plan](docs/plan.md#in-a-workflow) shows how.
 
 Birgus is named after the coconut crab, a hermit crab that starts in a borrowed shell and later leaves it.
 
 ## Install
 
-The first release will have programs for Linux on x86-64 and arm64, and for Macs with Apple silicon and macOS 15 or newer. Set
-`platform` to `linux-x64`, `linux-arm64` or `macos-arm64`:
-
-<!-- x-release-please-start-version -->
+[Each release](https://github.com/hemocyte/birgus/releases) has programs for Linux on x86-64 and arm64, and for Macs
+with Apple silicon and macOS 15 or newer. Set `platform` to `linux-x64`, `linux-arm64` or `macos-arm64`:
 
 ```sh
 version=0.1.0
@@ -32,8 +30,6 @@ platform=linux-x64
 curl -fLO "https://github.com/hemocyte/birgus/releases/download/v$version/birgus-$version-$platform.tar.gz"
 curl -fLO "https://github.com/hemocyte/birgus/releases/download/v$version/SHA256SUMS"
 ```
-
-<!-- x-release-please-end -->
 
 Check the download, and then unpack it. The second command needs the [GitHub CLI](https://cli.github.com), and
 checks that a workflow of this repository built it:

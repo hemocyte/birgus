@@ -23,7 +23,7 @@ Never push to `main`.
 - When the plan turns out to be wrong or incomplete, change it in the same pull request as the code, and say so in the
   description. Ask the maintainer before you change what's under "Decided".
 - Write Birgus from scratch. Never copy code from release-please, or from Limulus and Pagurus, which are under the GPL.
-- Keep the version in all files as it is. release-please changes it.
+- Keep the version in all files as it is, and don't write in `CHANGELOG.md`. Birgus changes both.
 - Give actions in workflows as a full commit with the version in a comment. Pass titles, branch names and
   other outside text to shell commands in environment variables.
 - Never write a private email address or a secret in a file. This repository is public.

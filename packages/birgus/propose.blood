@@ -64,7 +64,7 @@ priv fn update_pulls(loaded: Loaded, repository: str, mut lines: Vec<Line>) need
         if wanted.contains(pull.head.r#ref) || !release.is_own(pull.body ?? "") { continue }
         let _ = change("PATCH", "repos/${repository}/pulls/${pull.number}", "{\"state\":\"closed\"}")?
         let _ = change("DELETE", "repos/${repository}/git/refs/heads/${pull.head.r#ref}", "")?
-        lines.push(Line { text: "Closed #${pull.number}, because there's nothing to release with it: ${pull.title}" })
+        lines.push(Line { text: "Closed #${pull.number}, because it has nothing to release any more: ${pull.title}" })
     }
     for outlook in plan {
         let name = config.packages[outlook.package].name

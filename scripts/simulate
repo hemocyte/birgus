@@ -324,7 +324,7 @@ def nothing_left_to_release(world):
     world.merge("feat: one", {"core/a": "1"})
     world.run("pr")
     world.merge("revert: feat: one", {"core/a": None})
-    has(world.run("pr"), "Closed #100, because there's nothing to release with it")
+    has(world.run("pr"), "Closed #100, because it has nothing to release any more")
     same((world.pulls(), world.branch(name)), ({}, ""))
 
 

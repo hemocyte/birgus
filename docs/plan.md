@@ -14,7 +14,7 @@ Birgus is a release tool written in Blood, with an MIT license. It checks pull r
 - Birgus releases only from `main`. A package in beta gets no stable releases until its stage is removed, because release branches also need new rules and rights on GitHub.
 - The first repository to use it is Birgus itself, after a replay of the eight old Limulus and Pagurus releases.
 
-Not in version 1: release branches, GitLab, publishing to npm or crates.io, custom commit types, writing one package's version into another package's files, and building your programs. Your own jobs still build, attest and publish.
+Not in version 1: release branches, GitLab, publishing to npm or crates.io, custom commit types, and building your programs. Your own jobs still build, attest and publish.
 
 ## Configuration
 
@@ -59,6 +59,11 @@ latest = true   # the one that GitHub shows as "Latest"
 [[packages.cli.files]]
 path = "packages/cli/package.blood"
 text = 'version: "{version}"'
+
+[[packages.cli.files]]
+path = "packages/cli/package.blood"
+text = 'core = "{version}"'
+version_of = "core"   # the version of core that cli needs
 ```
 
 | Key | Meaning | Default |
@@ -66,7 +71,7 @@ text = 'version: "{version}"'
 | `draft` | Leave the release as a draft, so that your jobs can add files before it's published | `false` |
 | `pull_requests` | With several packages, `"single"` for one release pull request, or `"separate"` for one per package | `"single"` |
 | `paths` | Files that belong to the package. `!` in front excludes | everything, with one version |
-| `files` | Where the version is written | none |
+| `files` | Where the version is written, or the one of a dependency with `version_of` | none |
 | `changelog` | The changelog file | `CHANGELOG.md`, or one in the folder of the first path |
 | `tag` | How the tag looks | `v{version}`, or `{name}-v{version}` with several |
 | `depends` | Packages in the same repository that this one contains | none |
@@ -82,6 +87,26 @@ In `paths` and `path`, `*` and `?` stay inside one name, and `**` stands for any
 `draft` and `pull_requests` are for the whole repository, so with several packages they go above them. Each `text` has `{version}` in it once. `next` has no stage, because that comes from `prerelease`. `since` includes the commit it names. Two packages can't share a tag or a changelog.
 
 A misspelled key is an error.
+
+### The version of another package
+
+With `version_of`, a file has the version of a dependency instead of the package's own. It has to be one from the package's own `depends`, because only then does the package get a release when the dependency does. Several dependencies need one entry each. Without `version_of`, none of this applies.
+
+When `cli` gets the line "Update core to 1.3.0", the same release commit changes `core = "1.2.0"` to `core = "1.3.0"`:
+
+- **The new version** is the newest released one of `core`. With one release pull request, it's the version that `core` gets in the same commit. With `stable = true`, only the stable releases of `cli` change the file. At the first release of `cli`, and if the file was behind when you added `version_of`, the version changes without a line in the changelog.
+- **The old version** is the newest one in the matching text that `core` has released. So it doesn't matter if `cli` skipped some releases of `core`, or if somebody already changed the line by hand. Older versions in the file stay as they are, and a file without a released version is an error. If the last release of `cli` came before the first one of `core`, or there's none, Birgus replaces whichever version is there.
+- **The first release:** `cli` waits until `core` has a release, because it would otherwise name a version that doesn't exist. With one release pull request, both can have their first release in it. A prerelease of `cli` doesn't wait if only files with `stable = true` have the version of `core`, because it doesn't change those.
+- **Two versions in one file:** the text for `cli`'s own version can't also match the line about `core`, such as `core = { path = "../core", version = "1.2.0" }`. So make it longer than `version = "{version}"`, for example with the line `name = "cli"` above it. Birgus stops when it would have to write two versions in the same place.
+
+Birgus only replaces a whole version. The text around it can make it a range, but Birgus doesn't know what a range means:
+
+| In the file | `text` | What happens |
+| --- | --- | --- |
+| `core = "^1.2.0"` | `core = "^{version}"` | Works, and becomes `^1.3.0` |
+| `core = ">=1.2.0"` | `core = ">={version}"` | Works, and becomes `>=1.3.0` |
+| `core = ">=1.2.0, <2"` | `core = ">={version}, <2"` | Only the first version changes. For `core` 2.0.0, change the `<2` by hand in the file and in `birgus.toml` |
+| `core = ">=1.2, <2"` or `core = "1.2"` | | Doesn't work, because 1.2 isn't a whole version |
 
 ## Commands
 
@@ -103,6 +128,7 @@ A misspelled key is an error.
 It also fails when:
 
 - `birgus.toml` has a mistake, or a file no longer has its version text
+- a text with `version_of` has no version that the dependency has released
 - a pull request changes the top version in a changelog, unless it's the release pull request for that package
 - a note names a package that doesn't exist, or two notes have a title for the same package
 - `paths` has a pattern that matches no file
@@ -145,7 +171,7 @@ The last release is the highest version with a tag on `main`. Birgus stops when 
 | `fix`, `perf` | patch | patch |
 | anything else | no release on its own | no release on its own |
 
-**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies. The second one doesn't either, for versions from before the first.
+**Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies. The second one doesn't either, for versions from before the first, unless a file of the package has the version of that dependency.
 
 **Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. The line is `revert "check folders"`. release-please is different here: it lists each revert under "Reverts", keeps the line of the original too, and counts both.
 
@@ -223,7 +249,7 @@ Separate pull requests can conflict when they change the same file, such as a sh
 
 Dependencies need two more rules with `"separate"`. Say that `cli` depends on `core`:
 
-- `cli` gets the line "Update core to 1.3.0" only after `core` 1.3.0 is released. If `core` has unreleased changes, the pull request for `cli` says so and suggests releasing `core` first. You can still merge it.
+- `cli` gets the line "Update core to 1.3.0" only after `core` 1.3.0 is released. If `core` has unreleased changes, the pull request for `cli` says so and suggests releasing `core` first. You can still merge it. A file with `version_of` changes together with that line.
 - When both leave a prerelease, Birgus opens the stable pull request for `cli` only after the stable `core` is released.
 
 You can change the setting at any time. Birgus closes the pull requests of the old kind and opens the new ones. Versions, tags and changelogs work the same way in both.

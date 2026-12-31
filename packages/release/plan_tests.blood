@@ -372,3 +372,32 @@ test "the first release doesn't have to list a dependency that was released just
     later.changelogs = ["", "## 0.1.0\n<!-- birgus: c1 -->", ""]
     assert told(read_config(separate(TWO))?, later) == "cli 0.1.1: core 0.1.0"
 }
+
+/// `TWO`, with the version of `core` in a file of `cli`.
+priv const NAMED: str = "${TWO}[[packages.cli.files]]\npath = 'cli/needs'\ntext = 'core {version}'\nversion_of = 'core'\n"
+
+test "a package with the version of a dependency in its files waits for the first one" {
+    let start = "chore: a | core/a cli/a\nfeat: b | cli/b\n"
+    for config in [NAMED, separate(NAMED)] {
+        assert next(config, start) == "cli waits for core"
+        let plan = make_plan(read_config(config)?, history(start))?
+        assert why_waiting(read_config(config)?, plan[1]) == .Some("cli waits, because its files have the version of core, which has no release yet.")
+        assert why_waiting(read_config(config)?, plan[0]) is .None
+        assert next(config, "chore: a | core/a cli/a") == ""
+        // Prereleases don't change this file.
+        let stable = "${config}stable = true\n"
+        assert next(stable, start) == "cli waits for core"
+        assert next(stable.replace("depends", "prerelease = 'beta'\ndepends"), start) == "cli 0.1.0-beta.1: feat b"
+    }
+    assert next(TWO, start) == "cli 0.1.0: feat b"
+    assert next(NAMED, "${start}feat: c | core/c") == "core 0.1.0: feat c / cli 0.1.0: feat b"
+    assert next(separate(NAMED), "${start}feat: c | core/c") == "core 0.1.0: feat c / cli waits for core"
+    assert next(separate(NAMED), "${start}feat: c | core/c\nchore: release\ntag core-v0.1.0") == "cli 0.1.0: feat b"
+}
+
+test "a dependency that was released just before the first release changes the files that have it" {
+    let repository = history("feat: a | core/a cli/a\ntag core-v0.1.0\nfix: b | core/b\nchore: release core | core/a\ntag core-v0.1.1\nchore: release cli | cli/a\ntag cli-v0.1.0")
+    repository.changelogs = ["", "## 0.1.0\n<!-- birgus: c2 -->", ""]
+    assert told(read_config(separate(TWO))?, repository) == ""
+    assert told(read_config(separate(NAMED))?, repository) == "cli 0.1.1: core 0.1.1"
+}

@@ -80,7 +80,7 @@ test "two packages can write in the same file" {
     let start = "feat: a | a b\ntag a-v1.0.0\ntag b-v1.0.0\nfix: b | a b\nfeat: c | b"
     assert changed("${config}'b={version}'", start, [("lock", "b=1.0.0 a=1.0.0")])? == "lock: b=1.1.0 a=1.0.1"
     assert refused("${config}'={version}'", start, [("lock", "b=1.0.0 a=1.0.0")]) ==
-        "birgus.toml: two packages write their version in the same place, 1.0.1 and 1.1.0"
+        "birgus.toml: two texts write a different version in the same place, 1.0.1 and 1.1.0"
 }
 
 test "the changelog and the notes change too" {
@@ -108,4 +108,105 @@ test "the versions in the files can be checked without a release" {
     assert check_files(unit, files, beta, stable).is_empty()
     assert check_files(unit, files, .None, .None).is_empty()
     assert [problem.text.clone() for problem in check_files(unit, files, stable, beta)] == ["a doesn't have `v=0.1.0`", "a doesn't have `s=0.2.0-beta.1`"]
+}
+
+/// The files that a release of `cli` changes, or of both packages with a single pull request. `needs` is the text of the
+/// only file.
+priv fn needs(config: str, lines: str, text: str) -> str fails { Problem } {
+    let read = read_config(config)?
+    let repository = history(lines)
+    let files = Map.new<str, str>()
+    files.insert("cli/needs", text.clone())
+    let plan = make_plan(read, repository)?
+    let packages: Vec<u64> = if read.separate { [1] } else { [0, 1] }
+    for change in release_changes(read, repository, plan, packages, files, "", "2027-01-04")? {
+        if change.path == "cli/needs" { return (change.after ?? "deleted").clone() }
+    }
+    "the same"
+}
+
+priv fn needs_refused(config: str, lines: str, text: str) -> str {
+    needs(config, lines, text) catch { problem => problem.text.clone() }
+}
+
+test "a release writes the version of a dependency" {
+    let lines = "${RELEASED}feat: b | core/b"
+    assert needs(NAMED, lines, "cli 1.0.0 core 1.0.0 core 1.0.0")? == "cli 1.0.0 core 1.1.0 core 1.1.0"
+    // The next version of core doesn't exist yet with separate pull requests.
+    assert needs(separate(NAMED), "${lines}\nfix: c | cli/c", "core 1.0.0")? == "the same"
+    let released = "${lines}\nchore: release\ntag core-v1.1.0\n"
+    assert needs(separate(NAMED), released, "core 1.0.0")? == "core 1.1.0"
+    // cli can skip some releases.
+    assert needs(separate(NAMED), "${released}fix: c | core/c\nchore: release\ntag core-v1.1.1", "core 1.0.0")? == "core 1.1.1"
+    assert needs(TWO, lines, "core 1.0.0")? == "the same"
+}
+
+test "the old version of a dependency is the newest released one in the file" {
+    let lines = "${RELEASED}feat: b | core/b\nchore: release\ntag core-v1.1.0\nfix: c | core/c\nchore: release\ntag core-v1.1.1\n"
+    // Somebody already took 1.1.0. What's older or not released stays.
+    assert needs(separate(NAMED), lines, "core 1.0.0, core 1.1.0, core 1.1.0-beta.1, core 9.0.0")? ==
+        "core 1.0.0, core 1.1.1, core 1.1.0-beta.1, core 9.0.0"
+    assert needs(separate(NAMED), lines, "core 1.1.1")? == "the same"
+    let refused = "cli/needs doesn't have `core {version}` with a version of core that's released"
+    assert needs_refused(separate(NAMED), lines, "core 1.0.1") == refused
+    assert needs_refused(separate(NAMED), lines, "core 1.0") == refused
+}
+
+test "the first release with a dependency takes any old version of it" {
+    assert needs(NAMED, "feat: a | core/a cli/a", "core 0.0.0")? == "core 0.1.0"
+    assert needs(separate(NAMED), "feat: a | core/a cli/a\ntag core-v0.1.0", "core 9.0.0")? == "core 0.1.0"
+    assert needs_refused(NAMED, "feat: a | core/a cli/a", "core x") == "cli/needs doesn't have `core {version}` with a version in it"
+    // The last release of cli is from before the first one of core.
+    assert needs(separate(NAMED), "feat: a | cli/a\ntag cli-v0.1.0\nfeat: b | core/b\ntag core-v0.1.0", "core 0.0.0")? == "core 0.1.0"
+}
+
+priv fn range(text: str) -> str { NAMED.replace("core {version}", text) }
+
+test "ranges of a dependency" {
+    let lines = "${RELEASED}feat!: b | core/b"
+    assert needs(range("core = \"^{version}\""), lines, "core = \"^1.0.0\"")? == "core = \"^2.0.0\""
+    // Birgus doesn't know what the rest means.
+    assert needs(range("core >={version}"), lines, "core >=1.0.0, <2")? == "core >=2.0.0, <2"
+    assert needs_refused(range("core >={version}"), lines, "core >=1.0, <2") == "cli/needs doesn't have `core >={version}` with a version of core that's released"
+}
+
+test "the version of a dependency in prereleases" {
+    let betas = NAMED.replace("paths", "prerelease = 'beta'\npaths")
+    let lines = "${RELEASED}feat: b | core/b cli/b\nchore: release\ntag core-v1.1.0-beta.1\ntag cli-v1.1.0-beta.1\nfix: c | core/c"
+    assert needs(betas, lines, "core 1.1.0-beta.1")? == "core 1.1.0-beta.2"
+    assert needs(NAMED, lines, "core 1.1.0-beta.1")? == "core 1.1.0"
+    // A stable file goes from one stable release of cli to the next.
+    assert needs("${betas}stable = true", lines, "core 1.0.0")? == "the same"
+    assert needs("${NAMED}stable = true", lines, "core 1.0.0")? == "core 1.1.0"
+}
+
+test "one file can have the version of a package and of what it depends on" {
+    let config = "${NAMED}[[packages.cli.files]]\npath = 'cli/needs'\ntext = 'cli {version}'\n"
+    let lines = "${RELEASED}feat: b | core/b"
+    assert needs(config, lines, "core 1.0.0 cli 1.0.0")? == "core 1.1.0 cli 1.0.1"
+    assert needs_refused(config.replace("'cli {version}'", "' {version}'"), lines, "core 1.0.0") ==
+        "birgus.toml: two texts write a different version in the same place, 1.1.0 and 1.0.1"
+}
+
+/// A release of `cli`, whose manifest looks like Cargo.toml. `own` is the text for its own version.
+priv fn manifest(own: str) -> str {
+    let config = NAMED.replace("'core {version}'", "'path = \"../core\", version = \"{version}\"'")
+    let text = "name = \"cli\"\nversion = \"1.0.0\"\ncore = { path = \"../core\", version = \"1.0.0\" }"
+    needs_refused("${config}[[packages.cli.files]]\npath = 'cli/needs'\ntext = '''${own}'''\n", "${RELEASED}feat: b | core/b", text)
+}
+
+test "the text for a package's own version can't match the line about its dependency" {
+    assert manifest("version = \"{version}\"") == "birgus.toml: two texts write a different version in the same place, 1.1.0 and 1.0.1"
+    assert manifest("name = \"cli\"\nversion = \"{version}\"") ==
+        "name = \"cli\"\nversion = \"1.0.1\"\ncore = { path = \"../core\", version = \"1.1.0\" }"
+}
+
+test "a package can name the versions of several others" {
+    let config = "[packages.core]\npaths = ['core/**']\n[packages.cli]\npaths = ['cli/**']\ndepends = ['core', 'api']\n[packages.api]\npaths = ['api/**']\n"
+    for name in ["core", "api"] {
+        config.push("[[packages.cli.files]]\npath = 'cli/needs'\ntext = '${name} {version}'\nversion_of = '${name}'\n")
+    }
+    let lines = "feat: a | core/a cli/a api/a\ntag core-v1.0.0\ntag cli-v1.0.0\ntag api-v2.0.0\nfix: b | api/b"
+    assert needs(config, lines, "core 1.0.0 api 2.0.0")? == "core 1.0.0 api 2.0.1"
+    assert needs(config, "${lines}\nfix: c | core/c", "core 1.0.0 api 2.0.0")? == "core 1.0.1 api 2.0.1"
 }

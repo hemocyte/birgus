@@ -139,3 +139,27 @@ test "a title that's wrong" {
     assert check_title("fix: a") is .None
     if check_title("Fix a") is .Some(problem) { assert problem.text.starts_with("the title `Fix a` isn't a conventional commit.") } else { assert false }
 }
+
+priv fn naming(text: str, lines: str, changelogs: [str], branch: str) -> str fails { Problem } {
+    found(separate(NAMED), lines, changelogs, |mut proposal: Proposal| {
+        proposal.files.insert("cli/needs", text.clone())
+        proposal.branch = branch.clone()
+    })?
+}
+
+test "the version of a dependency has to be a released one" {
+    let lines = "${RELEASED}fix: b | core/b\nchore: release\ntag core-v1.0.1\nfix: c | cli/c"
+    let logs = ["## 1.0.1\n## 1.0.0\n", "## 1.0.0\n"]
+    for text in ["core 1.0.0", "core 1.0.1"] { assert naming(text, lines, logs, "fix/it")? == "" }
+    let refused = "cli/needs doesn't have `core {version}` with a version of core that's released"
+    for text in ["core 1.0.2", "core 1", ""] { assert naming(text, lines, logs, "fix/it")? == refused }
+    // Before the first release there's nothing to compare with.
+    assert naming("core 0.0.0", "feat: a | core/a cli/a", ["", ""], "fix/it")? == ""
+    assert naming("core x", "feat: a | core/a cli/a", ["", ""], "fix/it")? == "cli/needs doesn't have `core {version}` with a version in it"
+}
+
+test "a release that's on its way counts for the version of a dependency" {
+    // Both are merged, but neither has its tag yet.
+    let lines = "${RELEASED}fix: b | core/b cli/b\nchore: release core\nchore: release cli\ndocs: c"
+    for text in ["core 1.0.0", "core 1.0.1"] { assert naming(text, lines, ["## 1.0.1\n## 1.0.0\n", "## 1.0.1\n## 1.0.0\n"], "fix/it")? == "" }
+}

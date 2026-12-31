@@ -33,6 +33,8 @@ pub struct Place {
     pub texts: Vec<str> = []
     /// Whether only stable releases change these files.
     pub stable: bool = false
+    /// The dependency whose version is in the texts, or empty for the package's own version.
+    pub version_of: str = ""
 }
 
 priv const HOLE: str = "{version}"
@@ -71,7 +73,12 @@ pub fn read_config(text: str) -> Config fails { Problem } {
             _ => read_key(mut unit, entry, "")?
         }
     }
-    if !config.named { config.packages.push(unit) }
+    if !config.named {
+        for place in unit.files {
+            if !place.version_of.is_empty() { fail Problem { text: "birgus.toml: `files.version_of` only means something with several packages" } }
+        }
+        config.packages.push(unit)
+    }
     for package in mut config.packages { complete(mut package)? }
     compare(config)?
     order(config)?
@@ -181,6 +188,7 @@ priv fn read_place(item: toml.Value, key: str) -> Place fails { Problem } {
             "path" => { place.path = read_text(entry, "${key}.")? }
             "text" => { place.texts = if entry.value is .Str(one) { [one.clone()] } else { read_texts(entry, "${key}.")? } }
             "stable" => { place.stable = read_bool(entry, "${key}.")? }
+            "version_of" => { place.version_of = read_text(entry, "${key}.")? }
             _ => fail Problem { text: "birgus.toml: there's no key `${key}.${entry.key}`" }
         }
     }
@@ -244,6 +252,11 @@ priv fn compare(config: Config) fails { Problem } {
             }
             if unit.stage.is_empty() && !config.packages[at].stage.is_empty() {
                 fail Problem { text: "birgus.toml: ${unit.name} is stable, so it can't depend on ${name}, which is in prerelease" }
+            }
+        }
+        for place in unit.files {
+            if !place.version_of.is_empty() && !unit.depends.contains(place.version_of) {
+                fail wrong("packages.${unit.name}.files.version_of", "one of the packages in `depends`, not `${place.version_of}`")
             }
         }
     }

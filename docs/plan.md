@@ -301,7 +301,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 
 ## What changes in the other repositories
 
-Limulus, Pagurus, Vein and the template all use `check-title` and `release-please` from `hemocyte/.github` 0.1.0, pinned to its commit. A pinned commit keeps working, but an update to a version of `.github` without them would break CI and releases. So `.github` removes them only after all four have switched.
+Limulus, Pagurus, Vein and the template all use `check-title` and `release-please` from `hemocyte/.github` 0.1.0, pinned to its commit. A pinned commit keeps working, but an update to a version of `.github` without them would break CI and releases. So `.github` removes them only after all four have switched. The documentation site, `hemocyte.github.io`, has no releases, but it uses `check-title` too.
 
 **Limulus, Pagurus, Vein and the template**
 - Replace `release-please-config.json` and `.release-please-manifest.json` with `birgus.toml`, and remove the `x-release-please` markers.
@@ -311,10 +311,13 @@ Limulus, Pagurus, Vein and the template all use `check-title` and `release-pleas
 
 No repository needs `since`, because all but the template have a release. A project made from the template starts with one commit.
 
+**`hemocyte.github.io`**
+- Use Birgus in the `title` job of `ci.yml`. It needs a `birgus.toml` for that, with only a comment. Nothing there runs `birgus release`.
+
 **`hemocyte/.github`**
 - Give it its own `birgus.toml`, and use Birgus in its `release.yml` and in the `title` job of `ci.yml`. The tests for titles move to Birgus.
 - Last, when nothing uses them: remove `actions/check-title` and `actions/release-please`, with `find-draft`, and take release-please off the allowed actions in `scripts/settings`.
-- Keep `setup-blood`, `restart-run` and `scripts/settings`.
+- Keep `setup-blood`, `check-docs`, `update-site`, `restart-run` and `scripts/settings`.
 - Update `docs/releasing.md`. The App no longer needs write access to issues.
 
 ## Steps
@@ -322,7 +325,7 @@ No repository needs `since`, because all but the template have a release. A proj
 1. **Everything without GitHub.** Configuration, versions, prereleases, changelogs, file edits, `preview` and `check`. Done when the replay of all eight old releases gives the same versions and version lines, and the same entries: section, text, pull request and commit. Links may differ, because the repositories have moved. The replay adds a `birgus.toml`, which the old commits don't have. The old releases have one package and no prereleases, so those get their own test repositories.
 2. **GitHub, in a test repository.** It has to be public, because GitHub limits attestations and tag rules in private ones. This covers the release pull request, tags, drafts and reruns. Done when every row in the table of failures has been tried, with two packages and one prerelease, and with both values of `pull_requests`.
 3. **Birgus releases itself.** The repository starts from the template, which releases with release-please. Its release workflow stays off until Birgus can do it. The first version is built from source. After that, each version is released by the one before it. This takes three pull requests: `ci.yml` checks with Birgus, `release.yml` releases with it, and after 0.1.0 both use the released action, without `program`. Done when a run on `main` has used the released action.
-4. **The other repositories switch**, one pull request each: `.github` for its own releases, then Limulus, Pagurus, Vein and the template. At the end, one more pull request removes the old actions from `.github`.
+4. **The other repositories switch**, one pull request each: `.github` for its own releases, then Limulus, Pagurus, Vein, the template and `hemocyte.github.io`. At the end, one more pull request removes the old actions from `.github`.
 
 Step 2 answered these in `hemocyte/birgus-test`, because they can't be tested locally:
 

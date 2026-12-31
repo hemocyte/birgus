@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/hemocyte/birgus/compare/v0.2.0...v0.2.1) (2026-12-31)
+<!-- birgus: 47efca59443c7c42876dbc04fdb47347aeb35f42 -->
+
+### Bug Fixes
+
+* add pages for the documentation site ([#36](https://github.com/hemocyte/birgus/issues/36)) ([47efca5](https://github.com/hemocyte/birgus/commit/47efca59443c7c42876dbc04fdb47347aeb35f42))
+
 ## [0.2.0](https://github.com/hemocyte/birgus/compare/v0.1.0...v0.2.0) (2026-12-31)
 <!-- birgus: 4d48eadc42a27b67289beac5a218e4e4159a9d75 -->
 

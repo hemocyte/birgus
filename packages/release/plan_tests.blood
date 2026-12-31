@@ -221,6 +221,32 @@ test "a package waits until its dependency has left the prerelease" {
     assert next(separate(TWO), "${beta}chore: release\ntag core-v1.1.0") == "cli 1.1.0: feat b; core 1.1.0"
 }
 
+/// The version of `core` that the next release of `cli` contains, then the released ones that its files can name, and the
+/// ones that its stable files can name.
+priv fn needed(config: str, lines: str) -> str fails { Problem } {
+    let need = make_plan(read_config(config)?, history(lines))?[1].needs[0]
+    let version = if need.version is .Some(found) { std.text.show(found) } else { "none" }
+    let known = std.text.join([std.text.show(one) for one in need.known], " ")
+    "${version} / ${known} / ${std.text.join([std.text.show(one) for one in need.known_stable], " ")}"
+}
+
+test "the versions of a dependency" {
+    assert needed(TWO, "chore: a | core/a cli/a")? == "none /  / "
+    assert needed(TWO, "feat: a | core/a cli/a")? == "0.1.0 /  / "
+    assert needed(separate(TWO), "feat: a | core/a cli/a")? == "none /  / "
+    assert needed(TWO, "${RELEASED}fix: b | core/b")? == "1.0.1 / 1.0.0 / 1.0.0"
+    assert needed(separate(TWO), "${RELEASED}fix: b | core/b")? == "1.0.0 / 1.0.0 / 1.0.0"
+    assert needed(separate(TWO), "${RELEASED}fix: b | core/b\nchore: release\ntag core-v1.0.1")? == "1.0.1 / 1.0.0 1.0.1 / 1.0.0 1.0.1"
+    // The last release of cli couldn't name a version of core, so its files can have anything.
+    let first = "feat: a | core/a cli/a\nchore: release\ntag cli-v1.0.0-beta.1\nchore: release\ntag core-v1.0.0\n"
+    assert needed(separate(TWO), first)? == "1.0.0 /  / "
+    assert needed(separate(TWO), "${first}chore: release\ntag cli-v1.0.0-beta.2")? == "1.0.0 / 1.0.0 / "
+    // Its pull request was outdated, so it only covers the first commit.
+    let late = history("feat: a | core/a cli/a\nchore: release\ntag core-v0.1.0\nchore: release\ntag cli-v0.1.0")
+    late.changelogs[1] = "## 0.1.0\n<!-- birgus: c1 -->"
+    assert make_plan(read_config(separate(TWO))?, late)?[1].needs[0].known.len() == 1
+}
+
 test "release pull requests and their titles" {
     let both = history("${RELEASED}feat: b | core/b cli/b")
     let single = read_config(TWO)?

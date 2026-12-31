@@ -19,9 +19,7 @@ priv fn preview(loaded: Loaded) -> str fails { release.Problem } {
     if out.is_empty() { out.push("Nothing to release.\n") }
     for outlook in plan {
         let name = config.packages[outlook.package].name
-        if !outlook.waits_for.is_empty() {
-            out.push("${name} waits, because it can only leave its prerelease after ${outlook.waits_for} did.\n")
-        }
+        if release.why_waiting(config, outlook) is .Some(why) { out.push("${why}\n") }
         if !outlook.unread.is_empty() {
             let titles = ["  ${short(unread.commit)} ${unread.subject}\n" for unread in outlook.unread]
             let about = if name.is_empty() { "" } else { " for ${name}" }

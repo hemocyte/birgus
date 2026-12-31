@@ -22,6 +22,8 @@ pub struct Outlook {
     pub release: Option<Release>
     /// A package that has to leave its prerelease first. Empty if there's none.
     pub waits_for: str
+    /// The packages that it depends on.
+    pub needs: Vec<Need>
     pub unread: Vec<Unread>
     /// How many of the commits a stable release already has.
     pub done: u64
@@ -48,6 +50,17 @@ pub struct Release {
 pub struct Update {
     pub name: str
     pub version: Version
+}
+
+/// A package that another one depends on, and the versions of it that the other one can name.
+pub struct Need {
+    pub name: str
+    /// The version that the next release of the other package contains. There's none before the first release.
+    pub version: Option<Version>
+    /// Every released version, or nothing if the last release of the other package came before all of them.
+    pub known: Vec<Version>
+    /// The same for the last stable release of the other package.
+    pub known_stable: Vec<Version>
 }
 
 /// A release that was made before, and the position of its commit.
@@ -88,6 +101,12 @@ pub fn finished_notes(config: Config, repository: Repository, plan: [Outlook], p
         if here && finished { out.push(note.path.clone()) }
     }
     out
+}
+
+/// Why a package waits, or nothing if it doesn't.
+pub fn why_waiting(config: Config, outlook: Outlook) -> Option<str> {
+    if outlook.waits_for.is_empty() { return .None }
+    .Some("${config.packages[outlook.package].name} waits, because it can only leave its prerelease after ${outlook.waits_for} did.")
 }
 
 /// The packages of each release pull request.
@@ -164,10 +183,23 @@ priv fn look_ahead(
 
     let changes = read_changes(config, package, repository.commits, notes, from)
     let updates = find_updates(config, package, past, planned, from, last_at)
+    let needs: Vec<Need> = []
+    for name in unit.depends {
+        let .Some(other) = find_unit(config, name) else { continue }
+        let released = past[other]
+        let known = [done.version.clone() for done in released]
+        for heading in read_headings(repository.changelogs[other]) { known.push(heading.version.clone()) }
+        needs.push(Need {
+            name: name.clone(),
+            version: current_version(config, other, released, planned),
+            known: if knows_any(released, last_at) { known.clone() } else { [] },
+            known_stable: if knows_any(released, stable_at) { known } else { [] },
+        })
+    }
     let step = if updates.is_empty() { changes.step } else { changes.step.larger(.Patch) }
     let leaves_stage = last is .Some(version) && !version.is_stable() && version.stage().0 != unit.stage
     if step == .Stay && !leaves_stage && unit.next.is_none() {
-        return Outlook { package, release: .None, waits_for: "", unread: changes.unread.clone(), done }
+        return Outlook { package, release: .None, waits_for: "", needs, unread: changes.unread.clone(), done }
     }
 
     let all = read_changes(config, package, repository.commits, notes, stable_from)
@@ -188,7 +220,7 @@ priv fn look_ahead(
         for name in unit.depends {
             let .Some(at) = find_unit(config, name) else { continue }
             if is_stable && newest(past[at]) is .Some(version) && !version.is_stable() {
-                return Outlook { package, release: .None, waits_for: name.clone(), unread: changes.unread.clone(), done }
+                return Outlook { package, release: .None, waits_for: name.clone(), needs, unread: changes.unread.clone(), done }
             }
             for outlook in planned {
                 if outlook.package == at && (outlook.release.is_some() || !outlook.waits_for.is_empty()) { behind.push(name.clone()) }
@@ -209,7 +241,7 @@ priv fn look_ahead(
         updates: if is_stable { all_updates } else { updates },
         behind,
     }
-    Outlook { package, release: .Some(release), waits_for: "", unread: listed.unread.clone(), done }
+    Outlook { package, release: .Some(release), waits_for: "", needs, unread: listed.unread.clone(), done }
 }
 
 /// The releases of a package in the history of `main`. Tags elsewhere don't count.
@@ -271,6 +303,26 @@ priv fn find_updates(
         if found is .Some(version) { out.push(Update { name: name.clone(), version: version.clone() }) }
     }
     out
+}
+
+/// The version of a dependency that a release contains if it's made now. With separate pull requests, the next version of
+/// the dependency doesn't exist yet.
+priv fn current_version(config: Config, package: u64, past: [Done], planned: [Outlook]) -> Option<Version> {
+    if !config.separate {
+        for outlook in planned {
+            if outlook.package == package && outlook.release is .Some(release) { return .Some(release.version.clone()) }
+        }
+    }
+    newest(past)
+}
+
+/// Whether a release came after one of these, or together with it.
+priv fn knows_any(past: [Done], own: Option<u64>) -> bool {
+    let .Some(own_at) = own else { return false }
+    for done in past {
+        if done.at <= own_at { return true }
+    }
+    false
 }
 
 priv fn has_version(past: [Done], version: Version) -> bool {

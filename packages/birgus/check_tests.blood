@@ -106,6 +106,29 @@ test "a fork can't pretend to be the release pull request" {
     }
 }
 
+test "a dependency in a pnpm workspace that paths miss" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, "[packages.public]\npaths = ['pkg/public/**']")?
+        put(folder, "pkg/public/package.json", "{\"devDependencies\": {\"internal\": \"workspace:*\"}}")?
+        put(folder, "pkg/internal/package.json", "{\"name\": \"internal\"}")?
+        // Tests can have a package.json that nobody can read.
+        put(folder, "pkg/public/tests/broken/package.json", "{")?
+        std.sys.Fs.make_dir_all("${folder}/pkg/public/tests/bytes")?
+        std.sys.Fs.write("${folder}/pkg/public/tests/bytes/package.json", [0xff, 0xfe])?
+        std.sys.Fs.make_dir_all("${folder}/pkg/public/tests/link")?
+        std.sys.Fs.symlink("nowhere", "${folder}/pkg/public/tests/link/package.json")?
+        commit(folder, "feat: a")?
+        let said = run_check(folder, [("BIRGUS_TITLE", "docs: a"), ("GITHUB_ACTIONS", "true")])?
+        assert said.starts_with("0 ::warning::pkg/public/package.json uses `internal` from pkg/internal, but birgus.toml misses that folder for public.")
+        assert said.trim().lines().len() == 1
+        put(folder, "birgus.toml", "[packages.public]\npaths = ['pkg/public/**', '!pkg/internal/**']")?
+        assert run_check(folder, [])? == "0 ok\n"
+    }
+}
+
 priv const ONLY_TITLE: str = "only checked the title, because there's no birgus.toml"
 
 /// Starts a repository on `main` without a `birgus.toml`, and a branch for a pull request.

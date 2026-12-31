@@ -15,6 +15,7 @@ priv fn found(config: str, lines: str, changelogs: [str], change: |mut Proposal|
         base_changelogs: before,
         files: Map.new<str, str>(),
         paths: ["a", "core/a", "cli/a"],
+        manifests: Map.new<str, str>(),
         has_title: true,
         branch: "fix/it",
         config: read,
@@ -115,6 +116,28 @@ test "changes that will never be released" {
         "warning: no package has the files that this changes, so `fix: b` will never be released"
     assert found(TWO, "docs: b | docs/b", ["", ""], nothing)? == ""
     assert found(TWO, "fix: b | docs/b", ["", ""], |mut proposal: Proposal| { proposal.has_title = false })? == ""
+}
+
+/// Lets `cli` use `core` in a pnpm workspace.
+priv fn use_core(mut proposal: Proposal) {
+    proposal.paths = ["core/package.json", "cli/package.json"]
+    proposal.manifests.insert("core/package.json", "{\"name\": \"core\"}")
+    proposal.manifests.insert("cli/package.json", "{\"dependencies\": {\"core\": \"workspace:*\"}}")
+}
+
+test "a dependency that paths miss is only a warning" {
+    let config = TWO.replace("depends = ['core']\n", "")
+    assert found(TWO, "fix: b | cli/b", ["", ""], use_core)? == ""
+    let said = found(config, "docs: b | docs/b", ["", ""], use_core)?
+    assert said.starts_with("warning: cli/package.json uses `core` from core, ") && !said.contains(" / ")
+    // It's about the configuration, so it doesn't need a title.
+    assert found(config, "docs: b | docs/b", ["", ""], |mut proposal: Proposal| {
+        use_core(mut proposal)
+        proposal.has_title = false
+    })? == said
+    // An error still comes first.
+    let refused = try { found("${config}next = '0.1.0'\n", "${RELEASED}fix: b | cli/b", ["## 1.0.0\n", "## 1.0.0\n"], use_core)? } catch { problem => problem.text.clone() }
+    assert refused.starts_with("cli: the next version would be 0.1.0")
 }
 
 priv fn put(lines: str, notes: [(str, str)]) -> str fails { Problem } {

@@ -113,6 +113,23 @@ Just after a release pull request is merged, its version has no tag yet. That's 
 
 It warns, without failing, when a `feat`, `fix`, `perf` or breaking change touches no package, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
 
+**Dependencies in a pnpm workspace.** Say that the public package `pkg/public` uses the private one `pkg/internal`, and `paths` only has `pkg/public/**`. A `fix` in `pkg/internal` changes what `pkg/public` publishes, but never releases it. So Birgus warns about that on every pull request, until `birgus.toml` says what to do:
+
+- Add `pkg/internal/**` to `paths`.
+- With several packages, add the package that has the folder to `depends`. That can also be through another one: if `app` depends on `cli` and `cli` on `core`, a release of `core` reaches `app`.
+- If nothing from it gets published, such as shared settings for a linter, add `"!pkg/eslint-config/**"` to `paths`. Any pattern with `!` that matches the `package.json` of the dependency turns the warning off, so `"!**/*.md"` doesn't.
+
+Birgus reads every `package.json` that counts for a package, and looks for versions that start with `workspace:` in `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies`. It finds the folder by the `name` in the other `package.json` files, also behind an alias such as `workspace:other-name@*`, or by the path in `workspace:../folder`. If several have the same name, such as a copy in a test, it's enough that `birgus.toml` covers one. Files of a named package inside the folder of another one only count for the inner one. A dependency on the package in the top folder gets no warning, because every file is in that folder.
+
+It's only a warning, and Birgus never adds a folder by itself, because `package.json` doesn't say what ends up in the published files. It says nothing about a `package.json` that it can't read, or a dependency that isn't in the repository. Tests can have those on purpose, and pnpm already refuses the real ones.
+
+It can't see these:
+
+- an import of a package that `package.json` doesn't list
+- a workspace of npm, which has no `workspace:`. The same goes for pnpm with a plain version, `link:` or `file:`
+- a version that's only in `pnpm-workspace.yaml`, with `catalog:` in `package.json`
+- a `package.json5` or `package.yaml`, which pnpm can read too
+
 It looks at the pull request as the one commit that it becomes: everything that's different since the branches split. The action gives it the rest in environment variables: `BIRGUS_TITLE` has the title, and `BIRGUS_HEAD_REPOSITORY` the repository that the branch is in. GitHub sets the others itself. On your own computer there's no title, so it checks everything else.
 
 **Without a `birgus.toml`**, it checks the title with the same rules and nothing else, and says so. That's for a repository without releases. The other commands still need the file. Without a title either, there's nothing to check, and it ends with status 1.

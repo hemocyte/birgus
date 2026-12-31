@@ -1,0 +1,171 @@
+/// Dependencies in a pnpm workspace that `paths` in `birgus.toml` misses.
+namespace release
+
+/// What Birgus needs from a `package.json`.
+priv struct Manifest {
+    path: str
+    /// The folder that it's in, or empty for the top folder.
+    folder: str
+    /// Empty if it has none.
+    name: str
+    uses: Vec<Use>
+}
+
+/// A dependency with `workspace:` in front of its version.
+priv struct Use {
+    name: str
+    /// What comes after `workspace:`.
+    wanted: str
+}
+
+priv const MANIFEST: str = "package.json"
+priv const WORKSPACE: str = "workspace:"
+
+pub fn is_manifest(path: str) -> bool { path == MANIFEST || path.ends_with("/${MANIFEST}") }
+
+/// A warning for each dependency in the repository that a package uses, but whose changes never release it.
+/// `manifests` has the texts of the `package.json` files, by path.
+pub fn missed_dependencies(config: Config, manifests: Map<str, str>, paths: Vec<str>) -> Vec<Finding> {
+    let known: Vec<Manifest> = []
+    for path in paths {
+        // Tests can have a broken one on purpose, and pnpm already refuses the others.
+        if manifests.lookup(path) is .Some(text) && read_manifest(path, text) is .Some(manifest) { known.push(manifest.clone()) }
+    }
+    let out: Vec<Finding> = []
+    for package in 0..config.packages.len() {
+        let unit = config.packages[package]
+        let parts = parts_of(config, package)
+        let seen = Set.new<str>()
+        for manifest in known {
+            if !any_matches(unit.paths, manifest.path) { continue }
+            for dependency in manifest.uses {
+                let folders = find_folders(manifest, dependency, known, paths)
+                if folders.is_empty() || !seen.insert(std.text.join(folders, "\n")) { continue }
+                let found = false
+                for folder in folders {
+                    if is_excluded(unit, folder) || any_covers(config, parts, files_of(folder, known, paths)) { found = true }
+                }
+                if found { continue }
+                let folder = shallowest(folders)
+                out.push(Finding { text: describe_missed(config, package, manifest, dependency, folder, files_of(folder, known, paths)), warning: true })
+            }
+        }
+    }
+    out
+}
+
+/// Reads a `package.json`, or gives nothing if it's broken.
+priv fn read_manifest(path: str, text: str) -> Option<Manifest> {
+    let bare = if text.starts_with("\u{feff}") { text["\u{feff}".len()..].clone() } else { text.clone() }
+    let .Ok(whole) = try std.json.decode<std.json.Value>(bare) else { return .None }
+    let name = ""
+    if whole.get_view("name") is .Some(value) && value.as_str() is .Some(own) { name = own.clone() }
+    let uses: Vec<Use> = []
+    // A private package that gets bundled is usually in `devDependencies`.
+    for field in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+        if whole.get_view(field) is .Some(value) && value is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if values[i].as_str() is .Some(version) && version.starts_with(WORKSPACE) {
+                    uses.push(Use { name: keys[i].clone(), wanted: version[WORKSPACE.len()..].clone() })
+                }
+            }
+        }
+    }
+    .Some(Manifest { path: path.clone(), folder: parent_of(path), name, uses })
+}
+
+priv fn parent_of(path: str) -> str { if path.len() > MANIFEST.len() { path[..path.len() - MANIFEST.len() - 1].clone() } else { "" } }
+
+/// The folders that a dependency can be in. There are several if more than one `package.json` has its name, which
+/// happens in tests. The top folder is never one of them, because everything is in it.
+priv fn find_folders(from: Manifest, dependency: Use, known: [Manifest], paths: Vec<str>) -> Vec<str> {
+    if dependency.wanted.starts_with(".") {
+        let start = if from.folder.is_empty() { "." } else { from.folder.clone() }
+        let folder = std.path.normalize("${start}/${dependency.wanted.replace("\\", "/")}")
+        return if paths.contains("${folder}/${MANIFEST}") { [folder] } else { [] }
+    }
+    let name = wanted_name(dependency)
+    [manifest.folder.clone() for manifest in known if manifest.name == name && !manifest.folder.is_empty()]
+}
+
+/// The real name of a dependency. In `"bar": "workspace:foo@*"` that's `foo`.
+priv fn wanted_name(dependency: Use) -> str {
+    let scope: u64 = if dependency.wanted.starts_with("@") { 1 } else { 0 }
+    let at = dependency.wanted[scope..].find("@") catch { std.NotFound {} => return dependency.name.clone() }
+    dependency.wanted[..scope + at].clone()
+}
+
+/// The files of the package in a folder, without the ones of another package inside it.
+priv fn files_of(folder: str, known: [Manifest], paths: Vec<str>) -> Vec<str> {
+    let prefix = "${folder}/"
+    let inner = ["${manifest.folder}/" for manifest in known if !manifest.name.is_empty() && manifest.folder.starts_with(prefix)]
+    let out: Vec<str> = []
+    for path in paths {
+        if !path.starts_with(prefix) { continue }
+        let own = true
+        for other in inner {
+            if path.starts_with(other) { own = false }
+        }
+        if own { out.push(path.clone()) }
+    }
+    out
+}
+
+/// Whether a pattern with `!` leaves out the whole dependency, and not only some of its files.
+priv fn is_excluded(unit: Unit, folder: str) -> bool {
+    for pattern in unit.paths {
+        if pattern.starts_with("!") && matches(pattern[1..], "${folder}/${MANIFEST}") { return true }
+    }
+    false
+}
+
+priv fn any_covers(config: Config, packages: Vec<u64>, files: [str]) -> bool {
+    for package in packages {
+        for file in files {
+            if any_matches(config.packages[package].paths, file) { return true }
+        }
+    }
+    false
+}
+
+/// A package and everything in its `depends`, and in theirs. A release of any of them also releases the package.
+priv fn parts_of(config: Config, package: u64) -> Vec<u64> {
+    let out: Vec<u64> = [package]
+    let i: u64 = 0
+    while i < out.len() {
+        for name in config.packages[out[i]].depends {
+            if find_unit(config, name) is .Some(at) && !out.contains(at) { out.push(at) }
+        }
+        i = i + 1
+    }
+    out
+}
+
+/// The folder that's most likely the real one, because the others are probably in tests.
+priv fn shallowest(folders: Vec<str>) -> str {
+    let best = folders[0].clone()
+    for folder in folders {
+        if folder.split("/").len() < best.split("/").len() { best = folder.clone() }
+    }
+    best
+}
+
+priv fn describe_missed(config: Config, package: u64, manifest: Manifest, dependency: Use, folder: str, files: [str]) -> str {
+    let unit = config.packages[package]
+    let start = "${manifest.path} uses `${dependency.name}` from ${folder}, but birgus.toml misses that folder"
+    if !config.named {
+        return "${start}. A change there is never released. Add `${folder}/**` to `paths`, or `!${folder}/**` if nothing from it gets published"
+    }
+    let other = ", or make it a package and add that to `depends`"
+    for i in 0..config.packages.len() {
+        if !any_covers(config, [i], files) { continue }
+        // Birgus rejects packages that depend on each other.
+        if parts_of(config, i).contains(package) {
+            other = ""
+            continue
+        }
+        other = ", or `${config.packages[i].name}` to `depends`"
+        break
+    }
+    "${start} for ${unit.name}. A change there never releases ${unit.name}. Add `${folder}/**` to its `paths`${other}. If ${unit.name} publishes nothing from it, add `!${folder}/**` to `paths` instead"
+}

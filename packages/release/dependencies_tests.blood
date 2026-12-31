@@ -1,0 +1,138 @@
+namespace release
+
+/// What Birgus says about a repository. Each file is a path, or a path and the text of a `package.json`.
+priv fn missed(config: str, files: [(str, str)]) -> str fails { Problem } {
+    let manifests = Map.new<str, str>()
+    let paths: Vec<str> = []
+    for (path, text) in files {
+        paths.push(path.clone())
+        if is_manifest(path) { manifests.insert(path.clone(), text.clone()) }
+    }
+    let out: Vec<str> = []
+    for finding in missed_dependencies(read_config(config)?, manifests, paths) {
+        assert finding.warning
+        out.push(finding.text.clone())
+    }
+    std.text.join(out, " / ")
+}
+
+/// The same for a public package with one dependency, next to a private one in `pkg/internal`.
+priv fn uses(paths: str, field: str, name: str, version: str) -> str fails { Problem } {
+    missed("[packages.public]\npaths = [${paths}]", [
+        ("package.json", "{\"private\": true}"),
+        ("pkg/public/package.json", "{\"name\": \"public\", \"${field}\": {\"react\": \"^19.0.0\", \"${name}\": \"${version}\"}}"),
+        ("pkg/public/a.ts", ""),
+        ("pkg/internal/package.json", "{\"name\": \"@acme/internal\"}"),
+        ("pkg/internal/a.ts", ""),
+        ("pkg/internal/a.md", ""),
+    ])?
+}
+
+priv const OURS: str = "'pkg/public/**'"
+
+test "a dependency that paths miss" {
+    let wanted = "pkg/public/package.json uses `@acme/internal` from pkg/internal, but birgus.toml misses that folder for public. A change there never releases public. Add `pkg/internal/**` to its `paths`, or make it a package and add that to `depends`. If public publishes nothing from it, add `!pkg/internal/**` to `paths` instead"
+    for field in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+        assert uses(OURS, field, "@acme/internal", "workspace:*")? == wanted
+    }
+    for version in ["workspace:", "workspace:^", "workspace:~1.2.0"] { assert uses(OURS, "dependencies", "@acme/internal", version)? == wanted }
+    assert uses(OURS, "scripts", "@acme/internal", "workspace:*")? == ""
+}
+
+test "aliases and relative paths" {
+    for version in ["workspace:@acme/internal@*", "workspace:@acme/internal@^1.0.0", "workspace:../internal", "workspace:../internal/", "workspace:./../../pkg/internal"] {
+        assert uses(OURS, "dependencies", "other", version)?.starts_with("pkg/public/package.json uses `other` from pkg/internal, but")
+    }
+    // The name before the version isn't the one of the package.
+    assert uses(OURS, "dependencies", "@acme/internal", "workspace:public@*")? == ""
+    for version in ["workspace:.", "workspace:..", "workspace:../..", "workspace:../../../internal", "workspace:../gone", "workspace:/pkg/internal", "workspace:@", "workspace:é"] {
+        assert uses(OURS, "dependencies", "other", version)? == ""
+    }
+    assert missed("paths = ['a']", [("package.json", "{\"dependencies\": {\"b\": \"workspace:./b\"}}"), ("a", ""), ("b/package.json", "{")])? == ""
+    assert missed("paths = ['package.json']", [("package.json", "{\"dependencies\": {\"b\": \"workspace:./b\"}}"), ("b/package.json", "{")])?.contains(" from b, ")
+}
+
+test "a dependency that isn't from the repository" {
+    for version in ["*", "npm:@acme/internal@1.0.0", "catalog:", "link:../internal"] { assert uses(OURS, "dependencies", "@acme/internal", version)? == "" }
+    assert uses(OURS, "dependencies", "gone", "workspace:*")? == ""
+}
+
+test "one file of the dependency is enough" {
+    for path in ["pkg/internal/**", "**/*.ts", "pkg/internal/package.json"] {
+        assert uses("${OURS}, '${path}'", "dependencies", "@acme/internal", "workspace:*")? == ""
+    }
+}
+
+test "a pattern that leaves out the dependency" {
+    for path in ["!pkg/internal/**", "!pkg/internal/package.json", "!pkg/int*/**"] {
+        assert uses("${OURS}, '${path}'", "devDependencies", "@acme/internal", "workspace:*")? == ""
+    }
+    for path in ["!**/*.md", "!pkg/internal/a.ts", "!pkg/public/a.ts"] {
+        assert uses("${OURS}, '${path}'", "devDependencies", "@acme/internal", "workspace:*")? != ""
+    }
+}
+
+priv fn unit(name: str, depends: str) -> str { "[packages.${name}]\npaths = ['${name}/**']\ndepends = [${depends}]\n" }
+
+/// A `package.json` that uses some packages.
+priv fn manifest(name: str, dependencies: [str]) -> (str, str) {
+    let uses = ["\"${other}\": \"workspace:*\"" for other in dependencies]
+    ("${name}/package.json", "{\"name\": \"${name}\", \"dependencies\": {${std.text.join(uses, ", ")}}}")
+}
+
+test "a dependency in another package" {
+    let files = [manifest("app", ["core"]), manifest("cli", []), manifest("core", [])]
+    let core = unit("core", "")
+    let cli = unit("cli", "'core'")
+    assert missed("${core}${cli}${unit("app", "'core'")}", files)? == ""
+    // A release of `core` makes one of `cli`, and that makes one of `app`.
+    assert missed("${core}${cli}${unit("app", "'cli'")}", files)? == ""
+    let said = missed("${core}${cli}${unit("app", "")}", files)?
+    assert said.contains(" for app. ") && said.contains("Add `core/**` to its `paths`, or `core` to `depends`. ")
+}
+
+test "it never suggests a circle" {
+    let files = [manifest("core", ["cli"]), manifest("cli", ["core"])]
+    let said = missed("${unit("core", "")}${unit("cli", "'core'")}", files)?
+    assert said.starts_with("core/package.json uses `cli` from cli, ") && said.contains("Add `cli/**` to its `paths`. If core ")
+}
+
+test "a repository with one version has no depends" {
+    let files = [manifest("a", ["b"]), manifest("b", [])]
+    assert missed("", files)? == ""
+    assert missed("paths = ['a/**']", files)? ==
+        "a/package.json uses `b` from b, but birgus.toml misses that folder. A change there is never released. Add `b/**` to `paths`, or `!b/**` if nothing from it gets published"
+    assert missed("paths = ['a/**', '!b/**']", files)? == ""
+}
+
+test "it also finds what an internal package uses, and says it once" {
+    let files = [manifest("a", ["b"]), manifest("b", ["c"]), manifest("c", []), manifest("a/x", ["b"])]
+    let said = missed("paths = ['a/**']", files)?
+    assert said.contains(" uses `b` ") && !said.contains(" / ")
+    assert missed("paths = ['a/**', 'b/**']", files)?.starts_with("b/package.json uses `c` from c, ")
+    assert missed("paths = ['a/**', 'b/**', 'c/**']", files)? == ""
+}
+
+test "a package inside the folder of another one" {
+    let files = [manifest("core", []), ("core/a", ""), manifest("core/plugins/x", ["core"]), ("core/plugins/x/a", ""), ("core/dist/package.json", "{\"type\": \"module\"}")]
+    assert missed("paths = ['core/plugins/x/**']", files)?.contains(" uses `core` from core, ")
+    // This one has no name, so it isn't another package.
+    assert missed("paths = ['core/plugins/x/**', 'core/dist/**']", files)? == ""
+}
+
+test "several with the same name" {
+    let copy = ("a/tests/b/package.json", "{\"name\": \"b\"}")
+    assert missed("paths = ['a/**']", [manifest("a", ["b"]), copy, manifest("b", [])])? == ""
+    // The real one is most likely the one that isn't deep in another folder.
+    assert missed("paths = ['a/**']", [manifest("a", ["b"]), ("0/tests/b/package.json", "{\"name\": \"b\"}"), manifest("b", [])])?.contains(" from b, ")
+}
+
+test "a broken package.json" {
+    let deep = ""
+    for _ in 0..100000 { deep.push("[") }
+    for text in ["", "{", "[]", "null", "{\"name\": 1, \"dependencies\": []}", "{\"dependencies\": null}", deep] {
+        assert missed("paths = ['a/**']", [("a/package.json", text.clone()), manifest("b", [])])? == ""
+    }
+    // One mistake doesn't hide the rest of the file.
+    assert missed("paths = ['a/**']", [("a/package.json", "\u{feff}{\"name\": 1, \"dependencies\": {\"x\": {}, \"b\": \"workspace:*\"}, \"peerDependencies\": 1}"), manifest("b", [])])? != ""
+}

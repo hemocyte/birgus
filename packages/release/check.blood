@@ -14,6 +14,8 @@ pub struct Proposal {
     /// The files with a version in them, and every path in the repository.
     pub files: Map<str, str>
     pub paths: Vec<str>
+    /// The texts of the `package.json` files that Birgus can read, by path.
+    pub manifests: Map<str, str>
     /// Whether the last commit has the title of a pull request.
     pub has_title: bool
     /// Its branch, or empty if it comes from a fork.
@@ -85,6 +87,7 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
     }
     if !out.is_empty() { return out }
     make_plan(config, known)?
+    for finding in missed_dependencies(config, proposal.manifests, proposal.paths) { out.push(finding.clone()) }
     if !proposal.has_title { return out }
 
     let commit = repository.commits[head]

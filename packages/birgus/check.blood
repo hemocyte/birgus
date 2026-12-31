@@ -88,6 +88,11 @@ priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs
     for unit in loaded.config.packages {
         if read_old(root, base, unit.changelog)? is .Some(text) { base_changelogs.insert(unit.changelog.clone(), text.clone()) }
     }
+    let manifests = Map.new<str, str>()
+    for path in loaded.paths {
+        // One that Birgus can't read is no reason to fail, because tests can have those.
+        if release.is_manifest(path) && (try read_file(loaded.root, path)) is .Ok(.Some(text)) { manifests.insert(path.clone(), text.clone()) }
+    }
     release.Proposal {
         repository: release.Repository { commits, tags, ..loaded.repository.clone() },
         config: loaded.config.clone(),
@@ -95,6 +100,7 @@ priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs
         base_changelogs,
         files: loaded.files.clone(),
         paths: loaded.paths.clone(),
+        manifests,
         has_title: title.is_some(),
         branch: find_branch(),
     }

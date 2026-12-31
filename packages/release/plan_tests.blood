@@ -33,7 +33,13 @@ priv fn told(config: Config, repository: Repository) -> str {
         let .Some(release) = outlook.release else { continue }
         let parts: Vec<str> = []
         for item in release.items {
-            let kind = match item.section { .Breaking => "breaking", .Features => "feat", .Fixes => "fix", .Performance => "perf" }
+            let kind = match item.section {
+                "⚠ BREAKING CHANGES" => "breaking"
+                "Features" => "feat"
+                "Bug Fixes" => "fix"
+                "Performance Improvements" => "perf"
+                other => other.clone()
+            }
             parts.push("${kind} ${item.text}")
         }
         for update in release.updates { parts.push("${update.name} ${update.version}") }

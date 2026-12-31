@@ -9,7 +9,7 @@ priv fn check(folder: str) -> Vec<Line> needs { std.sys.Process, std.sys.Fs, std
     // The action always sets the title, also when there's no pull request.
     if only_title && title == .Some("") { title = .None }
     if title is .Some(text) {
-        if release.check_title(text) is .Some(problem) { out.push(Line { text: problem.text.clone(), kind: .Error }) }
+        if release.check_title(release.built_in_types(), text) is .Some(problem) { out.push(Line { text: problem.text.clone(), kind: .Error }) }
     } else if in_pull_request() {
         out.push(Line { text: "BIRGUS_TITLE has to be the title of the pull request", kind: .Error })
     }

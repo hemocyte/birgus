@@ -20,7 +20,7 @@ pub fn pull_request_text(config: Config, repository: Repository, plan: [Outlook]
         let .Some(release) = outlook.release else { continue }
         if !unit.name.is_empty() { parts.push("# ${unit.name}") }
         // The comment is only for the changelog.
-        parts.push(write_entry(unit, release, link, date).replace("${hidden_comment(release.read)}\n", "").trim())
+        parts.push(write_entry(config.types, unit, release, link, date).replace("${hidden_comment(release.read)}\n", "").trim())
         for name in release.behind {
             parts.push("**${name} has changes that aren't released yet.** If ${unit.name} needs them, release ${name} first.")
         }

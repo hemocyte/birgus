@@ -35,10 +35,10 @@ pub fn release_branch(config: Config, package: u64) -> str {
 }
 
 /// Checks a title, and says what's wrong with it.
-pub fn check_title(title: str) -> Option<Problem> {
-    if read_title(title).is_some() { return .None }
+pub fn check_title(types: [CommitType], title: str) -> Option<Problem> {
+    if read_title(types, title).is_some() { return .None }
     .Some(Problem {
-        text: "the title `${title}` isn't a conventional commit. It has to start with one of these, then a colon and one space: ${std.text.join(TYPES.to_vec(), ", ")}. For example `fix: accept long paths`, or `feat(cli)!: drop the old format` for a breaking change",
+        text: "the title `${title}` isn't a conventional commit. It has to start with one of these, then a colon and one space: ${std.text.join([one.name.clone() for one in types], ", ")}. For example `fix: accept long paths`, or `feat(cli)!: drop the old format` for a breaking change",
     })
 }
 
@@ -95,7 +95,7 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
     for package in 0..config.packages.len() {
         if counts_for(config, package, commit) { counts = true }
     }
-    if !counts && read_title(commit.subject) is .Some(title) && title.step() != .Stay {
+    if !counts && read_title(config.types, commit.subject) is .Some(title) && title.step(config.types) != .Stay {
         out.push(Finding { text: "no package has the files that this changes, so `${commit.subject}` will never be released", warning: true })
     }
     let own = Repository {

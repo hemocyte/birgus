@@ -71,7 +71,7 @@ pub fn release_changes(
         let .Some(release) = outlook.release else { continue }
         let unit = config.packages[outlook.package]
         let changelog = after.lookup(unit.changelog) ?? repository.changelogs[outlook.package].clone()
-        after.insert(unit.changelog.clone(), add_entry(changelog, write_entry(unit, release, link, date)))
+        after.insert(unit.changelog.clone(), add_entry(changelog, write_entry(config.types, unit, release, link, date)))
         if unit.next.is_some() {
             let text = after.lookup(CONFIG) ?? files.lookup(CONFIG) ?? ""
             let without = toml.delete_path(text, unit.next_key()) catch { problem => fail Problem { text: "birgus.toml: can't remove `next`: ${problem}" } }

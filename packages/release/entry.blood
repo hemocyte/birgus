@@ -3,24 +3,28 @@ namespace release
 
 /// Writes an entry, from its heading to its last line. `link` is the address of the repository, such as
 /// `https://github.com/hemocyte/limulus`, or empty if there's none.
-pub fn write_entry(unit: Unit, release: Release, link: str, date: str) -> str {
+pub fn write_entry(types: [CommitType], unit: Unit, release: Release, link: str, date: str) -> str {
     let heading = "${release.version}"
     if !link.is_empty() && !release.since.is_empty() { heading = "[${heading}](${link}/compare/${release.since}...${release.tag})" }
     let out = "## ${heading} (${date})\n${hidden_comment(release.read)}\n"
-    for (section, name) in [
-        (Section.Breaking, "⚠ BREAKING CHANGES"),
-        (.Features, "Features"),
-        (.Fixes, "Bug Fixes"),
-        (.Performance, "Performance Improvements"),
-    ] {
+    for section in sections_of(types) {
         let lines = [write_item(item, link) for item in release.items if item.section == section]
-        push_section(mut out, name, lines)
+        push_section(mut out, section, lines)
     }
     push_section(mut out, "Dependencies", ["* Update ${update.name} to ${update.version}" for update in release.updates])
     if release.items.is_empty() && release.updates.is_empty() {
         let last = if release.version.is_stable() { release.previous_stable.clone() } else { release.previous.clone() }
         let line = if last is .Some(version) { "No changes since ${version}." } else { "First release." }
         out.push("\n${line}\n")
+    }
+    out
+}
+
+/// The sections in their order. Breaking changes come first, and then the types in theirs.
+priv fn sections_of(types: [CommitType]) -> Vec<str> {
+    let out: Vec<str> = [BREAKING.clone()]
+    for one in types {
+        if !one.section.is_empty() && !out.contains(one.section) { out.push(one.section.clone()) }
     }
     out
 }

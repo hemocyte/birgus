@@ -7,7 +7,8 @@ build and test it, and where things are.
 ## Rules
 
 - When the decisions or the pages in `docs/site` turn out to be wrong or incomplete, change them in the same pull request
-  as the code, and say so in the description. Ask the maintainer before you change a decision.
+  as the code, and say so in the description. Ask the maintainer before you change what's
+  under "What it is" or "Versions and changelogs" in the decisions.
 - Write Birgus from scratch. Never copy code from release-please, or from Limulus and Pagurus, which are under the GPL.
 
 <!-- hemocyte shared rules, version 0.4.0. Change them in hemocyte/.github, not here. -->

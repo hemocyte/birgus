@@ -1,7 +1,8 @@
 # Decisions
 
 What Birgus does and why. [The pages of the documentation](site) say how it works for the people who use it.
-Ask the maintainer before you change something here.
+Ask the maintainer before you change what's under "What it is" or "Versions and changelogs". The other sections say
+how it's built, and change together with the code.
 
 ## What it is
 

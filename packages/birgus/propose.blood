@@ -67,10 +67,7 @@ priv fn update_pulls(loaded: Loaded, repository: str, mut lines: Vec<Line>) need
         lines.push(Line { text: "Closed #${pull.number}, because it has nothing to release any more: ${pull.title}" })
     }
     for outlook in plan {
-        let name = config.packages[outlook.package].name
-        if !outlook.waits_for.is_empty() {
-            lines.push(Line { text: "${name} waits, because it can only leave its prerelease after ${outlook.waits_for} did." })
-        }
+        if release.why_waiting(config, outlook) is .Some(why) { lines.push(Line { text: why.clone() }) }
         if outlook.release.is_some() { continue }
         for title in outlook.unread {
             lines.push(Line { kind: .Warning, text: "Birgus can't read the title \"${title.subject}\" (${short(title.commit)}), so it isn't in a changelog." })

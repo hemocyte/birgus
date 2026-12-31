@@ -158,6 +158,19 @@ text = "cli {{version}}"
 """
 
 
+# The same, with a file that has the versions of both packages.
+NAMED = CONFIG + """
+[[packages.cli.files]]
+path = "cli/needs"
+text = "cli {{version}}"
+
+[[packages.cli.files]]
+path = "cli/needs"
+text = "needs core {{version}}"
+version_of = "core"
+"""
+
+
 class World:
     """A repository on that GitHub, and somebody who merges pull requests and lets the workflow run."""
 
@@ -230,6 +243,15 @@ class World:
         self.outputs = dict(line.split("=", 1) for line in lines)
         return said
 
+    def check(self, work, title, branch):
+        """What `birgus check` says about a pull request, whose changes are in the folder."""
+        env = {
+            **os.environ, "BIRGUS_TITLE": title, "BIRGUS_HEAD_REPOSITORY": REPOSITORY, "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_BASE_REF": "main", "GITHUB_HEAD_REF": branch, "GITHUB_ACTIONS": "",
+        }
+        done = subprocess.run([str(pathlib.Path(__file__).resolve().parent.parent / "build/birgus"), "check"], cwd=work, env=env, capture_output=True, text=True)
+        return done.stdout + done.stderr
+
     def pulls(self):
         """The branch and title of every open pull request."""
         return {pull["head"]["ref"]: pull["title"] for pull in self.state()["pulls"] if pull["state"] == "open"}
@@ -241,13 +263,15 @@ class World:
         return git(self.store, "show", f"{at}:{path}")
 
     def merge_release(self, name="birgus/release"):
-        """Merges the release pull request of a branch, as a squash like on GitHub, and deletes the branch."""
+        """Merges the release pull request of a branch, as a squash like on GitHub, and deletes the branch. Before that,
+        `birgus check` has to be happy with it."""
         state = self.state()
         pull = next(pull for pull in state["pulls"] if pull["state"] == "open" and pull["head"]["ref"] == name)
         pull["state"] = "closed"
         self.save(state)
         work = self.checkout()
         git(work, "merge", "--quiet", "--squash", f"origin/{name}")
+        same(self.check(work, pull["title"], name), "ok\n")
         git(work, "commit", "--quiet", "-m", f"{pull['title']} (#{pull['number']})")
         git(work, "push", "--quiet", "origin", "HEAD:main", f":{name}")
         return git(work, "rev-parse", "HEAD")
@@ -598,6 +622,132 @@ def core_and_then_cli(world):
         world.run("release")
         has(world.run("pr"), "chore: release cli 0.1.1")
         has(world.show("cli/CHANGELOG.md", "birgus/release-cli"), "* Update core to 0.2.0")
+
+
+# The version of core in a file of cli.
+
+
+def named(world, version="0.0.0"):
+    world.merge("chore: name core", {"birgus.toml": NAMED.format(mode=world.mode), "cli/needs": f"cli {version}\nneeds core {version}\n"})
+
+
+@scenario("single")
+def a_file_with_both_versions(world):
+    named(world)
+    world.merge("feat(cli): one", {"cli/a": "1"})
+    has(world.run("pr"), "cli waits, because its files have the version of core, which has no release yet.")
+    same(world.pulls(), {})
+    world.merge("feat: one", {"core/a": "1"})
+    has(world.run("pr"), "Opened #100: chore: release core 0.1.0, cli 0.1.0")
+    same(world.show("cli/needs"), "cli 0.1.0\nneeds core 0.1.0")
+    world.merge_release()
+    world.run("release")
+    world.merge("feat: two", {"core/a": "2"})
+    has(world.run("pr"), "chore: release core 0.2.0, cli 0.1.1")
+    same(world.show("cli/needs"), "cli 0.1.1\nneeds core 0.2.0")
+    same(git(world.store, "rev-list", "--count", "main..birgus/release"), "1")
+    world.merge_release()
+    # Only cli changes, so the version of core stays.
+    world.run("release")
+    world.merge("fix(cli): three", {"cli/a": "2"})
+    has(world.run("pr"), "chore: release cli 0.1.2")
+    same(world.show("cli/needs"), "cli 0.1.2\nneeds core 0.2.0")
+
+
+@scenario("separate")
+def a_file_changes_after_the_release_of_core(world):
+    named(world)
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    has(world.run("pr"), "cli waits, because its files have the version of core, which has no release yet.")
+    same(world.pulls(), {"birgus/release-core": "chore: release core 0.1.0"})
+    world.merge_release("birgus/release-core")
+    world.run("release")
+    world.run("pr")
+    same(world.show("cli/needs", "birgus/release-cli"), "cli 0.1.0\nneeds core 0.1.0")
+    world.merge_release("birgus/release-cli")
+    world.run("release")
+    # cli skips a release of core. Its own pull request never has a version that isn't released.
+    for version in ["0.2.0", "0.3.0"]:
+        world.merge(f"feat: core {version}", {"core/a": version})
+        world.run("pr")
+        if version == "0.3.0":
+            same(world.show("cli/needs", "birgus/release-cli"), "cli 0.1.1\nneeds core 0.2.0")
+        world.merge_release("birgus/release-core")
+        same(world.show("cli/needs", "main"), "cli 0.1.0\nneeds core 0.1.0")
+        world.run("release")
+        has(world.run("pr"), "chore: release cli 0.1.1")
+        same(world.show("cli/needs", "birgus/release-cli"), f"cli 0.1.1\nneeds core {version}")
+        has(world.show("cli/CHANGELOG.md", "birgus/release-cli"), f"* Update core to {version}")
+
+
+@scenario("separate")
+def an_outdated_version_of_core(world):
+    first_release(world)
+    named(world, "0.1.0")
+    world.merge("feat: both", {"core/a": "2", "cli/a": "2"})
+    world.run("pr")
+    # Both are merged before Birgus can update the one of cli.
+    world.merge_release("birgus/release-core")
+    world.merge_release("birgus/release-cli")
+    same(world.show("cli/needs", "main"), "cli 0.2.0\nneeds core 0.1.0")
+    world.run("release")
+    has(world.run("pr"), "chore: release cli 0.2.1")
+    same(world.show("cli/needs", "birgus/release-cli"), "cli 0.2.1\nneeds core 0.2.0")
+    has(world.show("cli/CHANGELOG.md", "birgus/release-cli"), "* Update core to 0.2.0")
+
+
+@scenario("separate")
+def changed_by_hand(world):
+    first_release(world)
+    named(world, "0.1.0")
+    world.merge("feat: two", {"core/a": "2"})
+    world.run("pr")
+    work = world.checkout()
+    (work / "cli/needs").write_text("cli 0.1.0\nneeds core 0.2.0\n")
+    same(world.check(work, "fix(cli): use the new core", "fix/it"), "error: cli/needs doesn't have `needs core {version}` with a version of core that's released\n")
+    world.merge_release("birgus/release-core")
+    world.run("release")
+    work = world.checkout()
+    (work / "cli/needs").write_text("cli 0.1.0\nneeds core 0.2.0\n")
+    same(world.check(work, "fix(cli): use the new core", "fix/it"), "ok\n")
+    world.merge("fix(cli): use the new core", {"cli/needs": "cli 0.1.0\nneeds core 0.2.0\n"})
+    world.merge("feat: three", {"core/a": "3"})
+    world.run("pr")
+    same(world.show("cli/needs", "birgus/release-cli"), "cli 0.1.1\nneeds core 0.2.0")
+    world.merge_release("birgus/release-core")
+    world.run("release")
+    world.run("pr")
+    same(world.show("cli/needs", "birgus/release-cli"), "cli 0.1.1\nneeds core 0.3.0")
+    world.merge_release("birgus/release-cli")
+
+
+@scenario("single", "separate")
+def a_version_of_core_in_prereleases(world):
+    stable = NAMED + '\n[[packages.cli.files]]\npath = "cli/install"\ntext = "core {{version}}"\nversion_of = "core"\nstable = true\n'
+    beta = stable.replace("paths", 'prerelease = "beta"\npaths')
+
+    def release_both():
+        for package in ["core", "cli"] if world.mode == "separate" else ["both"]:
+            world.run("pr")
+            world.merge_release(release_branches(world, package)[0])
+            world.run("release")
+
+    files = {"cli/needs": "cli 0.0.0\nneeds core 0.0.0\n", "cli/install": "core 0.0.0\n"}
+    world.merge("chore: name core", {"birgus.toml": stable.format(mode=world.mode), **files})
+    world.merge("feat: both", {"core/a": "1", "cli/a": "1"})
+    release_both()
+    same(world.show("cli/install", "main"), "core 0.1.0")
+    world.merge("chore: beta", {"birgus.toml": beta.format(mode=world.mode)})
+    for number in [1, 2]:
+        world.merge(f"feat: beta {number}", {"core/b": str(number)})
+        release_both()
+        same(world.show("cli/needs", "main"), f"cli 0.1.1-beta.{number}\nneeds core 0.2.0-beta.{number}")
+        same(world.show("cli/install", "main"), "core 0.1.0")
+    world.merge("chore: leave beta", {"birgus.toml": stable.format(mode=world.mode)})
+    release_both()
+    same(world.show("cli/needs", "main"), "cli 0.1.1\nneeds core 0.2.0")
+    same(world.show("cli/install", "main"), "core 0.2.0")
+    has(world.run("pr"), "Nothing to release.")
 
 
 @scenario("single")

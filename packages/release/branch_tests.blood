@@ -1,0 +1,147 @@
+namespace release
+
+/// Plans a release branch. `elsewhere` has tags that aren't in its history.
+priv fn patch(config: str, branch: str, lines: str, elsewhere: [str]) -> str {
+    let read = read_config(config) catch { problem => return problem.text.clone() }
+    read.branch = read_branch(read, branch) catch { problem => return problem.text.clone() }
+    let repository = history(lines)
+    for tag in elsewhere { repository.tags.push(Tag { name: tag.clone(), commit: "x" }) }
+    told(read, repository)
+}
+
+priv const PAIR: str = "[packages.core]\npaths = ['core/**']\n[packages.cli]\npaths = ['cli/**']\ndepends = ['core']\n[packages.other]\npaths = ['other/**']\n"
+
+priv const RELEASED_1_2: str = "feat: a\ntag v1.2.0\nfix: b\ntag v1.2.3\n"
+
+test "the names of release branches" {
+    let one = read_config("")?
+    let several = read_config(PAIR.replace("[packages.other]", "[packages.cli-1]"))?
+    let .Some(series) = read_branch(one, "release/1.2")?.series else { assert false; return }
+    assert "${series.package} ${series}" == "0 1.2.x"
+    let .Some(named) = read_branch(several, "release/cli-1.2")?.series else { assert false; return }
+    assert "${named.package} ${named}" == "1 1.2.x"
+    let .Some(tricky) = read_branch(several, "release/cli-1-1.2")?.series else { assert false; return }
+    assert "${tricky.package} ${tricky}" == "2 1.2.x"
+    for name in ["main", "", "fix/release/1.2", "releases/1.2"] { assert read_branch(one, name)?.series.is_none() }
+    for name in ["release/1", "release/1.2.3", "release/v1.2", "release/1.2-beta", "release/01.2", "release/cli-1.2", "release/"] {
+        let refused = try { read_branch(one, name)?.name.clone() } catch { problem => problem.text.clone() }
+        assert refused == "the branch ${name} isn't a release branch, because its name has to look like release/1.2"
+    }
+    let bare = try { read_branch(several, "release/1.2")?.name.clone() } catch { problem => problem.text.clone() }
+    assert bare.ends_with("has to look like release/core-1.2")
+}
+
+test "the branches of release pull requests" {
+    let one = read_config("")?
+    one.branch = read_branch(one, "release/1.2")?
+    assert release_branch(one, 0) == "birgus/release@1.2"
+    let several = read_config("pull_requests = 'separate'\n${PAIR}")?
+    assert release_branch(several, 1) == "birgus/release-cli"
+    several.branch = read_branch(several, "release/cli-1.2")?
+    assert release_branch(several, 1) == "birgus/release@cli-1.2"
+}
+
+test "a patch of an old version" {
+    let lines = "${RELEASED_1_2}fix: c\nperf: d\nci: e"
+    assert patch("", "release/1.2", lines, ["v1.3.0"]) == "1.2.4: fix c; perf d"
+    // A prerelease on main is enough, and so is a higher major version.
+    assert patch("", "release/1.2", lines, ["v1.3.0-beta.1"]) == "1.2.4: fix c; perf d"
+    assert patch("", "release/1.2", lines, ["v2.0.0"]) == "1.2.4: fix c; perf d"
+    assert patch("", "release/1.2", RELEASED_1_2, ["v1.3.0"]) == ""
+    assert patch("prerelease = 'beta'", "release/1.2", lines, ["v1.3.0"]) == "1.2.4-beta.1: fix c; perf d"
+    assert patch("", "release/1.2", "${lines}\ntag v1.2.4\nfix: f", ["v1.3.0"]) == "1.2.5: fix f"
+}
+
+test "main and a release branch never want the same version" {
+    let wait = "main can still release 1.2.x itself, so release/1.2 has to wait. First release a higher version from main, such as 1.3.0 or a prerelease of it. `next = \"1.3.0\"` in its birgus.toml does that"
+    assert patch("", "release/1.2", "${RELEASED_1_2}fix: c", []) == wait
+    assert patch("", "release/1.2", "${RELEASED_1_2}fix: c", ["v1.2.4-beta.1", "v1.1.9", "x-v1.3.0"]) == wait
+    // Its own workflows can change before that.
+    assert patch("", "release/1.2", "${RELEASED_1_2}ci: c", []) == ""
+    assert patch("", "release/1.2", "${RELEASED_1_2}fix: c", ["v1.2.4", "v1.3.0"]) ==
+        "the next version would be 1.2.4, but there's a tag v1.2.4 outside the history of release/1.2"
+}
+
+test "a release branch only gets patches" {
+    let elsewhere = ["v1.3.0"]
+    assert patch("", "release/1.2", "${RELEASED_1_2}feat: c", elsewhere) == "release/1.2 only gets patches, but \"c\" needs a minor version"
+    assert patch("", "release/1.2", "${RELEASED_1_2}fix!: c", elsewhere) == "release/1.2 only gets patches, but \"c\" is a breaking change"
+    assert patch("", "release/1.2", "${RELEASED_1_2}feat: c\nrevert: feat: c\nfix: d", elsewhere) == "1.2.4: fix d"
+    assert patch("next = '1.3.0'", "release/1.2", "${RELEASED_1_2}fix: c", ["v1.4.0"]) ==
+        "the next version would be 1.3.0, but release/1.2 only releases 1.2.x. Change `next`"
+}
+
+test "types of the repository on a release branch" {
+    let config = "[types]\nsecurity = { release = 'patch', section = 'Security' }\nedition = { release = 'minor', section = 'Editions' }\ndocs = { section = 'Documentation' }\n"
+    assert patch(config, "release/1.2", "${RELEASED_1_2}security: c\ndocs: d", ["v1.3.0"]) == "1.2.4: Security c; Documentation d"
+    assert patch(config, "release/1.2", "${RELEASED_1_2}docs: d", ["v1.3.0"]) == ""
+    assert patch(config, "release/1.2", "${RELEASED_1_2}edition: c", ["v1.3.0"]) == "release/1.2 only gets patches, but \"c\" needs a minor version"
+}
+
+/// What a patch of `cli` 1.0.0 writes in its file that names a version of `core`.
+priv fn named_core(config: str, lines: str) -> str {
+    try {
+        let read = read_config(config)?
+        read.branch = read_branch(read, "release/cli-1.0")?
+        let repository = history("${RELEASED}${lines}")
+        for tag in ["core-v1.1.0", "cli-v1.1.0"] { repository.tags.push(Tag { name: tag.clone(), commit: "x" }) }
+        let files = Map.new<str, str>()
+        files.insert("cli/needs", "core 1.0.0")
+        let plan = make_plan(read, repository)?
+        let out = "${told(read, repository)} |"
+        for change in release_changes(read, repository, plan, [1], files, "", "2027-01-04")? {
+            if change.path == "cli/needs" { out.push(" ${change.after ?? "deleted"}") }
+        }
+        out
+    } catch { problem => problem.text.clone() }
+}
+
+test "a release branch keeps the version of a dependency that it has" {
+    for config in [NAMED.clone(), separate(NAMED)] {
+        // The change in core counts for cli, but core gets no version of its own here.
+        assert named_core(config, "fix: b | core/b") == "cli 1.0.1: fix b |"
+        // Somebody took a newer core from main, with its tag.
+        assert named_core(config, "chore: take core\ntag core-v1.0.1\nfix: c | cli/c") == "cli 1.0.1: fix c; core 1.0.1 | core 1.0.1"
+    }
+}
+
+test "a feature that the first release of the branch already has" {
+    // It landed just before somebody merged the outdated release pull request for 1.2.3.
+    let read = read_config("")?
+    read.branch = read_branch(read, "release/1.2")?
+    let repository = history("fix: a\nfeat: late\nchore: release 1.2.3\ntag v1.2.3\nfix: b")
+    repository.changelogs[0] = "## 1.2.3\n<!-- birgus: c1 -->\n"
+    repository.tags.push(Tag { name: "v1.3.0", commit: "x" })
+    assert told(read, repository) == "1.2.4: feat late; fix b"
+}
+
+test "a release branch that starts at the wrong commit" {
+    let how = "Make the branch at the tag of the last stable release of 1.2.x"
+    assert patch("", "release/1.2", "${RELEASED_1_2}feat: c\ntag v1.3.0-beta.1", []) ==
+        "the last release in the history of release/1.2 is 1.3.0-beta.1, which isn't one of 1.2.x. ${how}"
+    assert patch("", "release/1.2", "feat: a\ntag v1.1.0\nfeat: b\ntag v1.2.0-beta.1", []) ==
+        "there's no stable release of 1.2.x in the history of release/1.2. ${how}"
+    assert patch("", "release/1.2", "feat: a", []) == "there's no stable release of 1.2.x in the history of release/1.2. ${how}"
+}
+
+test "a release branch is for one package and what it contains" {
+    let released = "feat: a | core/a cli/a other/a\ntag core-v0.4.0\ntag cli-v1.2.0\ntag other-v1.0.0\n"
+    let lines = "${released}fix: b | core/b\nfix: c | cli/c\nfix: d | other/d"
+    for mode in ["single", "separate"] {
+        assert patch("pull_requests = '${mode}'\n${PAIR}", "release/cli-1.2", lines, ["cli-v1.3.0"]) == "cli 1.2.1: fix b; fix c"
+        assert patch("pull_requests = '${mode}'\n${PAIR}", "release/core-0.4", lines, ["core-v0.5.0"]) == "core 0.4.1: fix b"
+    }
+    assert patch(PAIR, "release/cli-1.2", lines, ["core-v0.5.0"]).starts_with("cli: main can still release 1.2.x itself")
+}
+
+test "notes for what a package contains" {
+    let read = read_config(PAIR)?
+    read.branch = read_branch(read, "release/cli-1.2")?
+    let repository = history("feat: a | cli/a\ntag cli-v1.2.0\nfix: b | core/b +.changes/core/b.md +.changes/other/b.md")
+    repository.tags.push(Tag { name: "cli-v1.3.0", commit: "x" })
+    repository.notes = [note(".changes/core/b.md", "More."), note(".changes/other/b.md", "Other.")]
+    let plan = make_plan(read, repository)?
+    let .Some(next) = plan[0].release else { assert false; return }
+    assert next.items[0].note == "More."
+    assert finished_notes(read, repository, plan, [1])? == [".changes/core/b.md"]
+}

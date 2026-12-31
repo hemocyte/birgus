@@ -6,18 +6,20 @@ priv fn in_workflow() -> bool needs { std.sys.Env } { std.sys.Env.var("GITHUB_AC
 /// The run of a workflow that Birgus is in. The ID is empty outside a workflow.
 priv struct Run {
     id: str
-    /// The commit that was pushed.
+    /// The commit that was pushed, or the last one of a release branch.
     commit: str
     /// Whether somebody started it by hand, or started it again.
     by_hand: bool
 }
 
-priv fn find_run() -> Run needs { std.sys.Env } {
-    Run {
-        id: std.sys.Env.var("GITHUB_RUN_ID") ?? "",
-        commit: std.sys.Env.var("GITHUB_SHA") ?? "",
-        by_hand: std.sys.Env.var("GITHUB_EVENT_NAME") == .Some("workflow_dispatch") || (std.sys.Env.var("GITHUB_RUN_ATTEMPT") ?? "1") != "1",
-    }
+priv fn find_run(loaded: Loaded) -> Run needs { std.sys.Env } {
+    let id = std.sys.Env.var("GITHUB_RUN_ID") ?? ""
+    let is_again = (std.sys.Env.var("GITHUB_RUN_ATTEMPT") ?? "1") != "1"
+    // The workflow for a release branch runs on `main`. Another workflow starts it after each push, which looks the
+    // same as somebody who does it by hand.
+    if loaded.config.branch.series.is_some() { return Run { id, commit: head_of(loaded), by_hand: is_again } }
+    let by_hand = std.sys.Env.var("GITHUB_EVENT_NAME") == .Some("workflow_dispatch")
+    Run { id, commit: std.sys.Env.var("GITHUB_SHA") ?? "", by_hand: by_hand || is_again }
 }
 
 @derive(Copy, Eq)

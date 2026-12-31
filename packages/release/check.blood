@@ -27,13 +27,6 @@ pub struct Finding {
     pub warning: bool
 }
 
-pub const RELEASE_BRANCH: str = "birgus/release"
-
-/// The branch of a release pull request.
-pub fn release_branch(config: Config, package: u64) -> str {
-    if config.separate { "${RELEASE_BRANCH}-${config.packages[package].name}" } else { RELEASE_BRANCH.clone() }
-}
-
 /// Checks a title, and says what's wrong with it.
 pub fn check_title(types: [CommitType], title: str) -> Option<Problem> {
     let names = std.text.join([one.name.clone() for one in types if one.allowed], ", ")

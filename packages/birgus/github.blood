@@ -90,14 +90,20 @@ priv fn find_repository(loaded: Loaded) -> str fails { release.Problem } {
     "${parts[parts.len() - 2]}/${parts[parts.len() - 1]}"
 }
 
-/// Whether the commit that's checked out is the last one on `main`. Fails if it isn't on `main` at all.
+/// Whether the commit that's checked out is the last one on its branch. Fails if it isn't on that branch at all.
 priv fn is_tip(loaded: Loaded, repository: str) -> bool needs { std.sys.Process } fails { release.Problem } {
-    let commits = loaded.repository.commits
-    let head = commits[commits.len() - 1].hash
-    let .Some(tip) = look_up<HubRef>("repos/${repository}/git/ref/heads/main")? else { fail release.Problem { text: "${repository} has no branch main" } }
+    let head = head_of(loaded)
+    let branch = loaded.config.branch.name
+    let .Some(tip) = look_up<HubRef>("repos/${repository}/git/ref/heads/${branch}")? else { fail release.Problem { text: "${repository} has no branch ${branch}" } }
     if tip.object.sha == head { return true }
-    // GitHub compares from the first to the second, so `ahead` means that main has more.
-    let compared = look_up<HubComparison>("repos/${repository}/compare/${head}...main?per_page=1")?
+    // GitHub compares from the first to the second, so `ahead` means that the branch has more.
+    let compared = look_up<HubComparison>("repos/${repository}/compare/${head}...${branch}?per_page=1")?
     if compared is .Some(HubComparison { status }) && status == "ahead" { return false }
-    fail release.Problem { text: "${short(head)} isn't on main, and Birgus only releases from there" }
+    fail release.Problem { text: "${short(head)} isn't on ${branch}, and Birgus only releases from there" }
+}
+
+/// The commit that's checked out.
+priv fn head_of(loaded: Loaded) -> str {
+    let commits = loaded.repository.commits
+    commits[commits.len() - 1].hash.clone()
 }

@@ -1,0 +1,61 @@
+/// The branch that Birgus releases from: `main`, or a release branch for patches of an older version.
+namespace release
+
+pub const MAIN: str = "main"
+
+/// How the branch of every release pull request starts.
+pub const RELEASE_BRANCH: str = "birgus/release"
+
+/// How the name of a release branch starts.
+priv const PREFIX: str = "release/"
+
+pub struct Branch {
+    pub name: str = MAIN
+    /// What a release branch is for. There's none for `main`.
+    pub series: Option<Series> = .None
+}
+
+/// All versions of a package that only differ in their patch number, such as 1.2.x.
+@derive(Copy)
+pub struct Series {
+    pub package: u64
+    pub major: u64
+    pub minor: u64
+}
+
+impl Show for Series {
+    fn show(s: Series, mut out: str) { out.push("${s.major}.${s.minor}.x") }
+}
+
+/// Reads the name of a branch, such as `release/1.2`, or `release/cli-1.2` with several packages. Every branch without
+/// `release/` in front counts as `main`.
+pub fn read_branch(config: Config, name: str) -> Branch fails { Problem } {
+    if !name.starts_with(PREFIX) { return Branch {} }
+    let rest = name[PREFIX.len()..].clone()
+    for package in 0..config.packages.len() {
+        let unit = config.packages[package]
+        let front = if unit.name.is_empty() { "" } else { "${unit.name}-" }
+        if !rest.starts_with(front) { continue }
+        // Without the last number, it's a whole version.
+        let .Some(version) = read_version("${rest[front.len()..]}.0") else { continue }
+        if version.is_stable() {
+            return Branch { name: name.clone(), series: .Some(Series { package, major: version.major, minor: version.minor }) }
+        }
+    }
+    let wanted = if config.named { "${PREFIX}${config.packages[0].name}-1.2" } else { "${PREFIX}1.2" }
+    fail Problem { text: "the branch ${name} isn't a release branch, because its name has to look like ${wanted}" }
+}
+
+pub fn Series.has(series: Series, version: Version) -> bool { version.major == series.major && version.minor == series.minor }
+
+/// The packages that Birgus releases from this branch.
+pub fn packages_here(config: Config) -> Vec<u64> {
+    if config.branch.series is .Some(series) { [series.package] } else { [package for package in 0..config.packages.len()] }
+}
+
+/// The branch of a release pull request: `birgus/release`, `birgus/release-cli` for a separate one, and
+/// `birgus/release@1.2` for the release branch `release/1.2`. The name of a package can't have an `@`.
+pub fn release_branch(config: Config, package: u64) -> str {
+    if config.branch.series.is_some() { return "${RELEASE_BRANCH}@${config.branch.name[PREFIX.len()..]}" }
+    if config.separate { "${RELEASE_BRANCH}-${config.packages[package].name}" } else { RELEASE_BRANCH.clone() }
+}

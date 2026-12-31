@@ -12,7 +12,7 @@ pub fn is_own(text: str) -> bool { text.trim().ends_with(OWN) }
 /// The text of the release pull request for some packages.
 pub fn pull_request_text(config: Config, repository: Repository, plan: [Outlook], packages: Vec<u64>, link: str, date: str) -> str fails { Problem } {
     let parts: Vec<str> = [
-        "Merge this to release what's below. Birgus updates it after every push to `main`, and overwrites what others change in its branch. To add something to the changelog, use a note in `.changes`.",
+        "Merge this to release what's below. Birgus updates it after every push to `${config.branch.name}`, and overwrites what others change in its branch. To add something to the changelog, use a note in `.changes`.",
     ]
     for outlook in plan {
         if !packages.contains(outlook.package) { continue }

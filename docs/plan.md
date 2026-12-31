@@ -12,10 +12,10 @@ Birgus is a release tool written in Blood, with an MIT license. It checks pull r
 - It replaces `check-title`, `release-please` and `find-draft` in `hemocyte/.github`.
 - The format of `birgus.toml` below, with `pull_requests = "single"` as the default.
 - A repository can add types for titles, and change or turn off the built-in ones, in one `[types]` table for all its packages. The order of the sections in the changelog is fixed.
-- Birgus releases only from `main`. A package in beta gets no stable releases until its stage is removed, because release branches also need new rules and rights on GitHub.
+- Birgus releases from `main`, and patches of older versions from [release branches](#release-branches). Their workflow always runs on `main`, a branch releases one package, and it waits until `main` has a higher version.
 - The first repository to use it is Birgus itself, after a replay of the eight old Limulus and Pagurus releases.
 
-Not in version 1: release branches, GitLab, publishing to npm or crates.io, and building your programs. Your own jobs still build, attest and publish.
+Not in version 1: GitLab, publishing to npm or crates.io, and building your programs. Your own jobs still build, attest and publish.
 
 ## Configuration
 
@@ -147,12 +147,12 @@ Birgus 0.1.0 doesn't know `[types]`, so update Birgus in your workflows first.
 | --- | --- | --- |
 | `birgus check` | Checks the title, the configuration and the versions in the files. Without a `birgus.toml`, only the title | every pull request |
 | `birgus preview` | Prints the next versions and changelogs, and changes nothing | your computer |
-| `birgus release` | Makes missing tags and releases | every push to `main` |
-| `birgus pr` | Opens, updates or closes the release pull requests | every push to `main`, after `release` |
+| `birgus release` | Makes missing tags and releases | every push to `main` or a release branch |
+| `birgus pr` | Opens, updates or closes the release pull requests | the same, after `release` |
 
 `birgus preview` reads the history of the commit that's checked out, and the files as they are in your folder. It stops if the copy of the repository doesn't have the whole history. It ends with status 1 for a problem in the repository, and 2 for a mistake in the command line.
 
-`birgus pr` reads the files of the commit that's checked out, and does nothing if `main` has a newer one. Otherwise an older run could bring back a release pull request that you merged a moment ago.
+`birgus pr` reads the files of the commit that's checked out, and does nothing if its branch has a newer one. Otherwise an older run could bring back a release pull request that you merged a moment ago.
 
 ## Checking pull requests
 
@@ -233,7 +233,31 @@ Starting from 1.2.3:
 - Birgus refuses a version that isn't higher than the last one, such as going from `rc` back to `beta` for the same number.
 - GitHub marks them as prereleases, and never as "Latest". A stable release is the latest only if no higher stable version has a release, also as a draft.
 
-**The limit:** Birgus only releases from `main`. While a package is in beta, you can't also release a stable fix for it. That needs release branches, which can come later.
+While a package is in beta, a stable fix for it comes from a release branch.
+
+## Release branches
+
+A release branch is for patches of an older version, such as 1.2.4 after 1.3.0, or while 1.3.0 is in beta. Only its name says what it is: `release/1.2`, or `release/cli-1.2` with several packages. So `birgus.toml` has no key for it. Birgus looks at the branch that's checked out, and refuses any other name that starts with `release/`.
+
+Make the branch at the tag of the last stable release of that version:
+
+```sh
+git push origin 'v1.2.3^{commit}:refs/heads/release/1.2'
+```
+
+**Which versions.** `release/1.2` only gets patches, so 1.2.4, 1.2.5 and so on. A feature or a breaking change on it is an error. So that both never want the same version, Birgus waits until a higher version than 1.2.x has a tag. If `main` is still at 1.2.3 or 1.2.4-beta.1, release 1.3.0 or 1.3.0-beta.1 there first. `next = "1.3.0"` does that without a feature.
+
+**The last release** is the highest version with a tag in the history of the branch, the same as on `main`. If that isn't one of 1.2.x, the branch started at the wrong commit, and Birgus stops.
+
+**A fix for both.** Merge it to `main` first. Then cherry-pick it in a pull request to the release branch, with the same title. We squash, so these are two commits, and each changelog lists its own.
+
+**The changelog** of 1.2.4 is on the release branch and in the release on GitHub. `main` doesn't get it, because its own changelog has the same fix in its next version. Don't add the entry there by hand. Birgus would take 1.2.4 for the last stable version of `main`.
+
+**The release pull request** comes from `birgus/release@1.2`, or `birgus/release@cli-1.2`. The name of a package can't have an `@`. Each release branch has one, also with `pull_requests = "separate"`.
+
+**Several packages.** `release/cli-1.2` only releases `cli`. Changes and notes for the packages that `cli` depends on count for `cli` there, because nothing else releases them from that branch. A patch of `core` itself needs its own branch.
+
+**Prereleases.** The branch has its own `birgus.toml`. With `prerelease = "beta"` in it, the next version is 1.2.4-beta.1.
 
 ## Changelog and notes
 
@@ -306,7 +330,7 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | Somebody edits the release branch | The next update overwrites it. Use a note instead |
 | Two pushes at the same time | The Birgus jobs wait for each other |
 
-"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases. After you delete a draft on purpose, don't start any run again, because that also makes the draft again.
+"Running it again" means that you start the failed run again, or start the workflow by hand. For a release branch, only the first one makes a missing release, because another workflow starts that one "by hand" after every push. The next push to `main` also makes missing tags, with their releases. After you delete a draft on purpose, don't start any run again, because that also makes the draft again.
 
 If GitHub refuses to make a tag, Birgus stops and says which tag to make on which commit. After you've made it, running it again makes the release.
 
@@ -351,6 +375,20 @@ release:
 The App needs to write contents and pull requests, and nothing else. It doesn't need issues or workflows. If you log in without a key, the job also needs `id-token: write`, and `contents: read` for the checkout.
 
 When a release pull request gets a new title and new files, CI starts twice. With a `concurrency` group that cancels older runs, only the last one runs to the end. Until then, GitHub shows the pull request as failed.
+
+For release branches, the workflow gets an input with the name of the branch, and checks that out instead of `main`. It still runs on `main`, so nothing changes for the App or the environment `release`, and an old workflow never gets the App's token. In return, the workflow of `main` has to be able to build the old code. A small workflow on the release branch starts it after each push:
+
+```yaml
+on:
+  push:
+    branches: ["release/*"]
+jobs:
+  start:
+    permissions: { actions: write }
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", BRANCH: "${{ github.ref_name }}" }
+        run: gh workflow run release.yml --ref main --field branch="$BRANCH"
+```
 
 In the action, `release` also runs `pr` afterwards. With `program`, the action runs a Birgus that you built yourself, instead of a release. Build it in another job, without the App's token. The outputs are:
 

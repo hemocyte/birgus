@@ -26,12 +26,16 @@ priv fn make_releases(folder: str, mut lines: Vec<Line>) needs { std.sys.Process
     let config = loaded.config
     let repository = find_repository(loaded)?
     is_tip(loaded, repository)?
-    let run = find_run()
+    let run = find_run(loaded)
     let known = list<HubRelease>("repos/${repository}/releases?per_page=100")?
     // A package comes after the ones it depends on.
+    let here = release.packages_here(config)
     for package in release.order(config)? {
+        if !here.contains(package) { continue }
         let unit = config.packages[package]
         let .Some(top) = release.top_entry(loaded.repository.changelogs[package]) else { continue }
+        // Such a branch started at the wrong commit, which `birgus pr` explains.
+        if config.branch.series is .Some(series) && !series.has(top.version) { continue }
         let tag = unit.tag_of(top.version)
         let name = release.release_name(unit, top.version)
         let old = find_tag(loaded, tag)?
@@ -44,7 +48,8 @@ priv fn make_releases(folder: str, mut lines: Vec<Line>) needs { std.sys.Process
         if old.is_some() && !run.id.is_empty() && run.commit != commit && !run.by_hand {
             // Somebody may have deleted the draft, because its code was wrong. Older releases may never have had one.
             if !top.read.is_empty() {
-                lines.push(Line { kind: .Warning, text: "${tag} has no release. If nobody deleted it on purpose, start this workflow by hand, and Birgus makes it again." })
+                let how = if config.branch.series.is_some() { "start the run that made the tag again" } else { "start this workflow by hand" }
+                lines.push(Line { kind: .Warning, text: "${tag} has no release. If nobody deleted it on purpose, ${how}, and Birgus makes it again." })
             }
             continue
         }
@@ -68,7 +73,7 @@ priv fn find_tag(loaded: Loaded, name: str) -> Option<str> fails { release.Probl
         for commit in loaded.repository.commits {
             if commit.hash == tag.commit { return .Some(tag.commit.clone()) }
         }
-        fail release.Problem { text: "the tag ${name} is on ${short(tag.commit)}, which isn't on main. Birgus can't make that release" }
+        fail release.Problem { text: "the tag ${name} is on ${short(tag.commit)}, which isn't on ${loaded.config.branch.name}. Birgus can't make that release" }
     }
     .None
 }

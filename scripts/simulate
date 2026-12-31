@@ -78,8 +78,8 @@ def answer_request(store, state, method, path, body):
             if not found:
                 raise missing
             return {"object": {"sha": found}}
-        case "GET", ["compare", names]:
-            old, new = names.split("...")
+        case "GET", ["compare", *names]:
+            old, new = "/".join(names).split("...")
             is_older = subprocess.run([*GIT, "-C", str(store), "merge-base", "--is-ancestor", old, new]).returncode == 0
             return {"status": "ahead" if is_older else "diverged"}
         case "GET", ["releases"]:
@@ -90,12 +90,13 @@ def answer_request(store, state, method, path, body):
             state["releases"].insert(0, {**body, "html_url": f"https://github.com/{REPOSITORY}/releases/{len(state['releases'])}"})
             return state["releases"][0]
         case "GET", ["pulls"]:
-            return [pull for pull in state["pulls"] if pull["state"] == "open"]
+            base = re.search(r"&base=([^&]+)", query)[1]
+            return [pull for pull in state["pulls"] if pull["state"] == "open" and pull["base"] == base]
         case "POST", ["pulls"]:
             head = {"ref": body["head"], "repo": {"full_name": REPOSITORY}}
             if any(pull["state"] == "open" and pull["head"] == head for pull in state["pulls"]):
                 raise Refused("Validation Failed (HTTP 422)")
-            pull = {"number": 100 + len(state["pulls"]), "title": body["title"], "state": "open", "head": head}
+            pull = {"number": 100 + len(state["pulls"]), "title": body["title"], "state": "open", "head": head, "base": body["base"]}
             state["pulls"].append({**pull, "body": store_text(body["body"])})
             return state["pulls"][-1]
         case "PATCH", ["pulls", number]:
@@ -202,12 +203,13 @@ class World:
         git(self.folder, "clone", "--quiet", "--branch", branch, str(self.store), str(work))
         return work
 
-    def merge(self, title, files):
+    def merge(self, title, files, branch="main"):
         """Merges a pull request with these files, where `None` deletes one."""
         work = self.folder / f"work-{len(list(self.folder.iterdir()))}"
         git(self.folder, "clone", "--quiet", str(self.store), str(work))
+        git(work, "switch", "--quiet", branch, check=self.number > 0)
         self.number += 1
-        return self.commit(work, "main", f"{title} (#{self.number})", files)
+        return self.commit(work, branch, f"{title} (#{self.number})", files)
 
     def commit(self, work, branch, message, files):
         for path, text in files.items():
@@ -221,9 +223,12 @@ class World:
         git(work, "push", "--quiet", "origin", f"HEAD:{branch}")
         return git(work, "rev-parse", "HEAD")
 
-    def run(self, command, commit=None, run=None, event="push", attempt=1, fails=False):
-        """Runs Birgus in a new checkout, as a job of the workflow, and gives what it says and its outputs."""
-        work = self.checkout()
+    def run(self, command, commit=None, run=None, event="push", attempt=1, fails=False, branch="main"):
+        """Runs Birgus in a new checkout, as a job of the workflow, and gives what it says and its outputs. The workflow
+        for a release branch runs on `main`, after another workflow started it."""
+        work = self.checkout(branch)
+        if branch != "main":
+            event = "workflow_dispatch"
         if commit:
             git(work, "checkout", "--quiet", commit)
         if run is None:
@@ -233,7 +238,7 @@ class World:
         env = {
             **os.environ, "PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "SIMULATED_GITHUB": str(self.folder),
             "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_SERVER_URL": "https://github.com",
-            "GITHUB_RUN_ID": str(run), "GITHUB_SHA": git(work, "rev-parse", "HEAD"), "GITHUB_EVENT_NAME": event,
+            "GITHUB_RUN_ID": str(run), "GITHUB_SHA": git(work, "rev-parse", "HEAD" if branch == "main" else "origin/main"), "GITHUB_EVENT_NAME": event,
             "GITHUB_RUN_ATTEMPT": str(attempt), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(outputs),
         }
         done = subprocess.run([str(pathlib.Path(__file__).resolve().parent.parent / "build/birgus"), command], cwd=work, env=env, capture_output=True, text=True)
@@ -269,11 +274,13 @@ class World:
         pull = next(pull for pull in state["pulls"] if pull["state"] == "open" and pull["head"]["ref"] == name)
         pull["state"] = "closed"
         self.save(state)
-        work = self.checkout()
+        work = self.checkout(pull["base"])
         git(work, "merge", "--quiet", "--squash", f"origin/{name}")
-        same(self.check(work, pull["title"], name), "ok\n")
+        # It only knows pull requests to `main` so far.
+        if pull["base"] == "main":
+            same(self.check(work, pull["title"], name), "ok\n")
         git(work, "commit", "--quiet", "-m", f"{pull['title']} (#{pull['number']})")
-        git(work, "push", "--quiet", "origin", "HEAD:main", f":{name}")
+        git(work, "push", "--quiet", "origin", f"HEAD:{pull['base']}", f":{name}")
         return git(work, "rev-parse", "HEAD")
 
 
@@ -394,9 +401,9 @@ def mode_changed(world):
     world.run("pr")
     # Birgus leaves the pull requests of other people alone.
     state = world.state()
-    state["pulls"].append({"number": 7, "title": "docs: mine", "body": "", "state": "open", "head": {"ref": "birgus/release-notes", "repo": {"full_name": REPOSITORY}}})
-    state["pulls"].append({"number": 8, "title": "docs: fork", "body": state["pulls"][0]["body"], "state": "open", "head": {"ref": "birgus/release-cli", "repo": {"full_name": "fork/pair"}}})
-    state["pulls"].append({"number": 9, "title": "docs: gone", "body": None, "state": "open", "head": {"ref": "birgus/release-cli", "repo": None}})
+    state["pulls"].append({"number": 7, "title": "docs: mine", "body": "", "state": "open", "base": "main", "head": {"ref": "birgus/release-notes", "repo": {"full_name": REPOSITORY}}})
+    state["pulls"].append({"number": 8, "title": "docs: fork", "body": state["pulls"][0]["body"], "state": "open", "base": "main", "head": {"ref": "birgus/release-cli", "repo": {"full_name": "fork/pair"}}})
+    state["pulls"].append({"number": 9, "title": "docs: gone", "body": None, "state": "open", "base": "main", "head": {"ref": "birgus/release-cli", "repo": None}})
     world.save(state)
     world.merge("chore: separate", {"birgus.toml": CONFIG.format(mode="separate")})
     world.run("pr")
@@ -779,6 +786,110 @@ def not_on_main(world):
     for command in ["release", "pr"]:
         has(world.run(command, commit=side, fails=True), "isn't on main, and Birgus only releases from there")
     same(tags(world), {})
+
+
+# Release branches.
+
+
+def with_release_branch(world):
+    """Both packages at 0.1.0, `cli` at 0.2.0-beta.1 on `main`, and a release branch for `cli` 0.1.x."""
+    first_release(world)
+    git(world.store, "branch", "release/cli-0.1", "cli-v0.1.0")
+    beta = CONFIG.format(mode=world.mode).replace("latest = true", 'latest = true\nprerelease = "beta"')
+    world.merge("feat(cli): new", {"cli/b": "1", "birgus.toml": beta})
+    world.run("pr")
+    world.merge_release(release_branches(world, "cli")[0])
+    world.run("release")
+    return "release/cli-0.1"
+
+
+@scenario("single", "separate")
+def a_patch_from_a_release_branch(world):
+    old = with_release_branch(world)
+    has(world.run("release", branch=old), "Every version has its tag and release already.")
+    has(world.run("pr", branch=old), "Nothing to release.")
+    world.merge("fix: broken", {"core/a": "fixed", "cli/a": "fixed"})
+    world.run("pr")
+    on_main = world.pulls()
+    world.merge("fix: broken", {"core/a": "fixed", "cli/a": "fixed"}, old)
+    has(world.run("pr", branch=old), "chore: release cli 0.1.1")
+    # The pull requests of main stay as they are, and main leaves the one of the release branch alone.
+    same(world.pulls(), {**on_main, "birgus/release@cli-0.1": "chore: release cli 0.1.1"})
+    has(world.run("pr"), "Nothing changes in")
+    same(len(world.pulls()), len(on_main) + 1)
+    pull = world.state()["pulls"][-1]
+    same(pull["base"], old)
+    has(pull["body"], "after every push to `release/cli-0.1`")
+    same(world.show("cli/version", "birgus/release@cli-0.1"), "cli 0.1.1")
+    same(world.show("core/version", "birgus/release@cli-0.1"), "core 0.1.0")
+    commit = world.merge_release("birgus/release@cli-0.1")
+    has(world.run("release", run=50, branch=old), "Made the draft of the release cli 0.1.1")
+    same(tags(world)["cli-v0.1.1"], commit)
+    # Nothing higher is stable.
+    same(json.loads(world.outputs["releases"]), [{**CLI, "version": "0.1.1", "tag": "cli-v0.1.1"}])
+    same(world.state()["releases"][0]["make_latest"], "true")
+    has(world.run("pr", branch=old), "Nothing to release.")
+    has(world.run("release"), "Every version has its tag and release already.")
+    has(world.run("pr"), "Nothing changes in")
+    same(world.pulls(), on_main)
+
+
+@scenario("single", "separate")
+def a_patch_after_a_higher_stable_release(world):
+    old = with_release_branch(world)
+    world.merge("chore: leave beta", {"birgus.toml": CONFIG.format(mode=world.mode)})
+    world.run("pr")
+    world.merge_release(release_branches(world, "cli")[0])
+    world.run("release")
+    world.merge("fix: old", {"cli/a": "2"}, old)
+    world.run("pr", branch=old)
+    world.merge_release("birgus/release@cli-0.1")
+    world.run("release", branch=old)
+    same(json.loads(world.outputs["releases"]), [{**CLI, "version": "0.1.1", "tag": "cli-v0.1.1", "latest": False}])
+    same(world.state()["releases"][0]["make_latest"], "false")
+
+
+@scenario("single")
+def a_release_branch_that_has_to_wait(world):
+    first_release(world)
+    old = "release/cli-0.1"
+    git(world.store, "branch", old, "cli-v0.1.0")
+    world.merge("fix: old", {"cli/a": "2"}, old)
+    has(world.run("pr", branch=old, fails=True), "main can still release 0.1.x itself, so release/cli-0.1 has to wait")
+    same(world.pulls(), {})
+    world.merge("chore: go on", {"birgus.toml": CONFIG.format(mode="single").replace("latest = true", 'latest = true\nnext = "0.2.0"')})
+    world.run("pr")
+    world.merge_release()
+    world.run("release")
+    has(world.run("pr", branch=old), "chore: release cli 0.1.1")
+
+
+@scenario("single")
+def a_release_branch_at_the_wrong_commit(world):
+    with_release_branch(world)
+    git(world.store, "branch", "release/cli-0.9", "main")
+    has(world.run("release", branch="release/cli-0.9"), "Every version has its tag and release already.")
+    has(world.run("pr", branch="release/cli-0.9", fails=True), "is 0.2.0-beta.1, which isn't one of 0.9.x")
+    git(world.store, "branch", "release/0.1", "cli-v0.1.0")
+    for command in ["release", "pr"]:
+        has(world.run(command, branch="release/0.1", fails=True), "the branch release/0.1 isn't a release branch")
+
+
+@scenario("single")
+def a_deleted_draft_of_a_release_branch(world):
+    old = with_release_branch(world)
+    world.merge("fix: old", {"cli/a": "2"}, old)
+    world.run("pr", branch=old)
+    world.merge_release("birgus/release@cli-0.1")
+    before = world.state()["releases"]
+    world.stop_at(2)
+    world.run("release", run=50, branch=old, fails=True)
+    # The next push starts the workflow too, which isn't a reason to make it.
+    world.merge("fix: more", {"cli/a": "3"}, old)
+    has(world.run("release", branch=old), "cli-v0.1.1 has no release. If nobody deleted it on purpose, start the run that made the tag again")
+    same(world.state()["releases"], before)
+    has(world.run("release", run=50, attempt=2, branch=old), "Made the draft of the release cli 0.1.1")
+    has(world.run("pr", branch=old), "chore: release cli 0.1.2")
 
 
 def main():

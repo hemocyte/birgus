@@ -38,22 +38,35 @@ jobs:
           cache: 'true'
       - run: scripts/check
 
-  # The title becomes the commit on main, which release-please reads.
-  title:
-    name: Title of the pull request
+  # Checks the title, which becomes the commit on main, and birgus.toml with the versions in the files.
+  # It has no release yet, so this builds it from the pull request.
+  birgus:
+    name: Birgus
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: hemocyte/.github/actions/check-title@a4e21d9310dcd256d2c93462d1ff80624b07d4cf # v0.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: hemocyte/.github/actions/setup-blood@a4e21d9310dcd256d2c93462d1ff80624b07d4cf # v0.1.0
+        with:
+          cache: 'true'
+      - run: scripts/build
+      - uses: hemocyte/birgus@f33b4fc170bb7ad405cc73c1ab867df7d67ab2b2 # not released yet
+        with:
+          command: check
+          program: build/birgus
 
   # The only check that main requires. A job that was skipped counts as passed on GitHub, so this
   # says which ones may be skipped.
   passed:
     name: CI passed
     if: always()
-    needs: [check, title]
+    needs: [check, birgus]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -70,5 +83,5 @@ jobs:
             if [ "$result" != "$wanted" ]; then status=1; fi
           }
           expect check true
-          expect title "$PULL_REQUEST"
+          expect birgus "$PULL_REQUEST"
           exit "$status"

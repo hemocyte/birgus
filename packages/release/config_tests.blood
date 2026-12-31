@@ -103,6 +103,13 @@ test "the types of titles" {
     assert read_config("${SEVERAL}[types]\nwip = {}")?.types.len() == 12
 }
 
+test "a type that's turned off" {
+    let types = read_config("[types]\nstyle = false\nperf = false")?.types
+    assert [one.name.clone() for one in types if !one.allowed] == ["perf", "style"]
+    assert types.len() == 11
+    assert find_type(types, "perf") == .Some(CommitType { name: "perf", step: .Patch, section: "Performance Improvements", allowed: false })
+}
+
 test "it names the mistake" {
     let one = "[packages.a]\npaths = ['a/x']\n"
     let two = "[packages.a]\npaths = ['a/x']\n[packages.b]\npaths = ['b/x']\n"
@@ -144,6 +151,9 @@ test "it names the mistake" {
         ("types = 1", "`types` has to be a table"),
         ("[types]\ndocs = 1", "`types.docs` has to be a table"),
         ("[types]\ndraft = true", "`types.draft` has to be a table"),
+        ("[types]\ndraft = false", "`types.draft` can't be turned off, because it isn't a built-in type"),
+        ("[types]\ndocs = true", "or false to turn off a built-in type"),
+        ("[types]\nchore = false", "`types.chore` can't be changed"),
         ("[types]\nchore = { section = 'Chores' }", "`types.chore` can't be changed, because Birgus uses it"),
         ("[types]\nrevert = {}", "`types.revert` can't be changed, because reverts have rules"),
         ("[types]\nDeps = {}", "a type can't be called `Deps`"),

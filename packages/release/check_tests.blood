@@ -178,3 +178,29 @@ test "a wrong title gets the types of the repository" {
     assert check_title(types, "security: a") is .None
     if check_title(types, "deps: a") is .Some(problem) { assert problem.text.contains("ci, chore, revert, style, security. For example") } else { assert false }
 }
+
+priv fn refusal(config: str, title: str) -> str fails { Problem } {
+    if check_title(read_config(config)?.types, title) is .Some(problem) { problem.text.clone() } else { "" }
+}
+
+test "a title with a type that's turned off" {
+    let config = "[types]\nstyle = false\nfix = false\nfeat = false"
+    assert refusal(config, "style: a")? ==
+        "the title `style: a` has the type `style`, which birgus.toml turns off. Use one of these: perf, refactor, docs, test, build, ci, chore, revert"
+    assert refusal(config, "style!: a")?.starts_with("the title `style!: a` has the type `style`")
+    // It can still be reverted, and Birgus can still open its own pull request.
+    assert refusal(config, "revert: style: a")? == ""
+    assert refusal(config, "chore: release 0.2.0")? == ""
+    // The examples have types that are allowed.
+    assert refusal(config, "a")?.ends_with("For example `perf: accept long paths`, or `perf(cli)!: drop the old format` for a breaking change")
+    assert refusal("${config}\nperf = false", "a")?.contains("For example `chore: accept long paths`")
+}
+
+priv fn add_style(mut proposal: Proposal) { proposal.repository.notes = [note(".changes/b.md", "style: b")] }
+
+test "a note with a type that's turned off" {
+    let config = "[types]\nstyle = false"
+    assert found(config, "feat: a\nfix: b | b +.changes/b.md", [""], add_style)? == ".changes/b.md has a title with the type `style`, which birgus.toml turns off"
+    // Not the fault of this pull request.
+    assert found(config, "feat: a\nfix: b | b +.changes/b.md\nfix: c", [""], add_style)? == ""
+}

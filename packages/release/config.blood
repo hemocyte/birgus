@@ -151,9 +151,15 @@ priv fn read_types(entry: toml.Entry) -> Vec<CommitType> fails { Problem } {
             }
             _ => {}
         }
-        let .Table(keys) = member.value else { fail wrong(key, "a table, such as { section = \"Security\" }") }
         let kind = find_type(out, name) ?? CommitType { name: name.clone() }
-        for one in keys { read_type_key(mut kind, one, "${key}.")? }
+        match member.value {
+            .Table(keys) => { for one in keys { read_type_key(mut kind, one, "${key}.")? } }
+            .Bool(false) => {
+                if position(out, name).is_none() { fail Problem { text: "birgus.toml: `${key}` can't be turned off, because it isn't a built-in type" } }
+                kind.allowed = false
+            }
+            _ => fail wrong(key, "a table, such as { section = \"Security\" }, or false to turn off a built-in type")
+        }
         if kind.step != .Stay && kind.section.is_empty() {
             fail wrong("${key}.section", "the title of a section, because `${name}` makes a release")
         }

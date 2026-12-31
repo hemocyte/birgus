@@ -15,7 +15,7 @@ pub fn idle_notes(config: Config, repository: Repository) -> Vec<Problem> fails 
             continue
         }
         if !listed.contains(repository.commits[at].hash) {
-            out.push(Problem { text: "${note.path} isn't under any entry, because \"${repository.commits[at].subject}\" isn't in a changelog. Start the note with a title such as `fix: accept long paths`" })
+            out.push(Problem { text: "${note.path} isn't under any entry, because \"${repository.commits[at].subject}\" isn't in a changelog. Start the note with a title such as `${example_type(config.types, "fix")}: accept long paths`" })
         }
     }
     out

@@ -472,3 +472,9 @@ test "a title of a type of the repository in a note" {
     assert told(read_config(TYPES)?, repository) == "1.0.1: Security check signatures"
     assert told(read_config("")?, repository) == ""
 }
+
+test "a type that's turned off still counts on main" {
+    let lines = "feat: a\ntag v1.0.0\nperf: b\nfix: c\nrevert: perf: b\nperf: d"
+    assert next("[types]\nperf = false", lines) == next("", lines)
+    assert next("[types]\nperf = false", lines) == "1.0.1: fix c; perf d"
+}

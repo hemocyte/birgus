@@ -20,6 +20,8 @@ pub struct Note {
 
 /// The section for breaking changes, whichever type they have.
 pub const BREAKING: str = "⚠ BREAKING CHANGES"
+/// The section for new versions of packages. A type can use it too.
+pub const DEPENDENCIES: str = "Dependencies"
 
 /// A line of the changelog. The texts are as people wrote them.
 @derive(Eq, Show)
@@ -200,12 +202,14 @@ priv fn set_counts(mut pulls: Vec<Pull>, at: u64, counts: bool) {
     }
 }
 
-/// The section that a title is listed in. The revert of a change that made a release is a fix.
+/// The section that a title is listed in. The revert of a change that made a release is a fix. If the change was only
+/// listed, its revert is listed in the same section.
 priv fn section_of(types: [CommitType], title: Title) -> Option<str> {
     if title.breaking { return .Some(BREAKING.clone()) }
-    if title.step(types) == .Stay { return .None }
-    let name = if title.kind == "revert" { "fix" } else { title.kind.clone() }
-    if find_type(types, name) is .Some(found) { .Some(found.section.clone()) } else { .None }
+    if title.step(types) == .Stay && title.reverted(types) is .Some(original) { return section_of(types, original) }
+    let name = if title.kind == "revert" && title.step(types) != .Stay { "fix" } else { title.kind.clone() }
+    let .Some(found) = find_type(types, name) else { return .None }
+    if found.section.is_empty() { .None } else { .Some(found.section.clone()) }
 }
 
 /// The text for the changelog. For a revert that's `revert "check folders"`.

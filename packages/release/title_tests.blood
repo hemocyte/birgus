@@ -33,6 +33,13 @@ test "more titles that are wrong" {
     }
 }
 
+test "a type of the repository" {
+    let types = [CommitType { name: "i18n" }, CommitType { name: "deps-dev" }]
+    assert read_title(types, "i18n(da): a") is .Some(_)
+    assert read_title(types, "deps-dev!: a") is .Some(_)
+    for title in ["fix: a", "i18: a", "i18nn: a", "deps: a", "deps-dev : a", "I18n: a"] { assert read_title(types, title) is .None }
+}
+
 priv fn step(title: str) -> Step { if read_title(built_in_types(), title) is .Some(read) { read.step(built_in_types()) } else { .Stay } }
 
 test "what a title does to the version" {

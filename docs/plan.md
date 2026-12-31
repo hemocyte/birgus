@@ -11,10 +11,11 @@ Birgus is a release tool written in Blood, with an MIT license. It checks pull r
 - With several packages, a repository chooses between a single release pull request and a separate one for each package.
 - It replaces `check-title`, `release-please` and `find-draft` in `hemocyte/.github`.
 - The format of `birgus.toml` below, with `pull_requests = "single"` as the default.
+- A repository can add types for titles and change the built-in ones, in one `[types]` table for all its packages. The order of the sections in the changelog is fixed.
 - Birgus releases only from `main`. A package in beta gets no stable releases until its stage is removed, because release branches also need new rules and rights on GitHub.
 - The first repository to use it is Birgus itself, after a replay of the eight old Limulus and Pagurus releases.
 
-Not in version 1: release branches, GitLab, publishing to npm or crates.io, custom commit types, and building your programs. Your own jobs still build, attest and publish.
+Not in version 1: release branches, GitLab, publishing to npm or crates.io, and building your programs. Your own jobs still build, attest and publish.
 
 ## Configuration
 
@@ -76,6 +77,7 @@ version_of = "core"   # the version of core that cli needs
 | `tag` | How the tag looks | `v{version}`, or `{name}-v{version}` with several |
 | `depends` | Packages in the same repository that this one contains | none |
 | `prerelease` | The stage, such as `"beta"` | none |
+| `types` | [Types for titles](#types-for-titles) that the repository adds or changes | none |
 | `latest` | With several packages, the one that GitHub shows as "Latest" | none |
 | `next` | Force the next version once, such as `"1.0.0"`. The release pull request removes the line | none |
 | `since` | The commit to start from, for a repository without a tag | the first commit |
@@ -84,7 +86,7 @@ version_of = "core"   # the version of core that cli needs
 
 In `paths` and `path`, `*` and `?` stay inside one name, and `**` stands for any number of folders. So a folder is `packages/cli/**`, not `packages/cli`. A pattern with `!` wins over the others, wherever it is in the list.
 
-`draft` and `pull_requests` are for the whole repository, so with several packages they go above them. Each `text` has `{version}` in it once. `next` has no stage, because that comes from `prerelease`. `since` includes the commit it names. Two packages can't share a tag or a changelog.
+`draft`, `pull_requests` and `types` are for the whole repository, so they never go into a package. Each `text` has `{version}` in it once. `next` has no stage, because that comes from `prerelease`. `since` includes the commit it names. Two packages can't share a tag or a changelog.
 
 A misspelled key is an error.
 
@@ -108,6 +110,34 @@ Birgus only replaces a whole version. The text around it can make it a range, bu
 | `core = ">=1.2.0, <2"` | `core = ">={version}, <2"` | Only the first version changes. For `core` 2.0.0, change the `<2` by hand in the file and in `birgus.toml` |
 | `core = ">=1.2, <2"` or `core = "1.2"` | | Doesn't work, because 1.2 isn't a whole version |
 
+### Types for titles
+
+A title starts with a type. There are eleven built-in ones: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert` and `style`. `[types]` adds others and changes these:
+
+```toml
+[types]
+security = { release = "patch", section = "Security" }   # a new type
+docs = { release = "patch", section = "Documentation" }  # `docs` makes a release
+refactor = { section = "Internal" }                      # listed, but no release on its own
+feat = { section = "New" }                               # another title for its section
+wip = {}                                                 # allowed in titles, and nothing else
+```
+
+| Key | Meaning | Default for a new type |
+| --- | --- | --- |
+| `release` | How far it moves the version: `"minor"`, `"patch"` or `"none"` | `"none"` |
+| `section` | The title of its section in the changelog. A type that makes a release needs one | not listed |
+
+A built-in type keeps what you leave out, and the types that aren't in the table stay as they are. There's no `"major"`, because a title with `!` is a breaking change with every type. The name of a new type has lowercase letters, digits and `-`, and starts with a letter.
+
+A type with a section and without a release waits for the next release and is listed there.
+
+`chore` and `revert` can't be changed. Birgus calls its own pull requests `chore: release 0.2.0`, so if `chore` made a release, each release would cause another one. `revert` has [rules of its own](#from-commits-to-versions).
+
+Birgus reads every title that isn't in a stable release yet with the types of the commit that it runs on. So two runs on the same commit give the same changelog. When you add a type, earlier titles with it count too. When you remove one, the release pull request lists its titles under "Titles that Birgus can't read". A note that starts with such a title has no title any more, so that line becomes a part of its text. Entries of earlier releases don't change.
+
+Birgus 0.1.0 doesn't know `[types]`, so update Birgus in your workflows first.
+
 ## Commands
 
 | Command | What it does | Runs on |
@@ -123,7 +153,9 @@ Birgus only replaces a whole version. The text around it can make it a range, bu
 
 ## Checking pull requests
 
-`birgus check` replaces `check-title` with the same rules: the same eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
+`birgus check` replaces `check-title` with the same rules: one of the eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
+
+With `[types]`, the types of the pull request count, so one pull request can add a type and use it. The message for a wrong title lists them. If `birgus.toml` has a mistake, Birgus only reports that and not the title.
 
 It also fails when:
 
@@ -137,7 +169,7 @@ It also fails when:
 
 Just after a release pull request is merged, its version has no tag yet. That's no reason to fail another pull request.
 
-It warns, without failing, when a `feat`, `fix`, `perf` or breaking change touches no package, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
+It warns, without failing, when a change that belongs in a changelog touches no package, such as a `feat` or a `fix`, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
 
 It looks at the pull request as the one commit that it becomes: everything that's different since the branches split. The action gives it the rest in environment variables: `BIRGUS_TITLE` has the title, and `BIRGUS_HEAD_REPOSITORY` the repository that the branch is in. GitHub sets the others itself. On your own computer there's no title, so it checks everything else.
 
@@ -162,18 +194,18 @@ The last release is the highest version with a tag on `main`. Birgus stops when 
 
 **Which package.** The changed files decide, not the scope. A commit that touches two packages counts for both. Adding a note to `.changes/cli/` counts as touching `cli`.
 
-**Which version.** The same rules as today:
+**Which version.** The same rules as today, unless [`[types]`](#types-for-titles) changes them:
 
 | Title | Below 1.0 | From 1.0 |
 | --- | --- | --- |
 | breaking (`!`) | minor | major |
-| `feat` | minor | minor |
-| `fix`, `perf` | patch | patch |
+| `feat`, or a type with `release = "minor"` | minor | minor |
+| `fix`, `perf`, or a type with `release = "patch"` | patch | patch |
 | anything else | no release on its own | no release on its own |
 
 **Dependencies.** When `core` gets a new version, `cli` gets at least a patch, with the line "Update core to 1.3.0". Birgus rejects circular dependencies. It also rejects a stable package that depends on one in prerelease. The first release of a package doesn't list its dependencies. The second one doesn't either, for versions from before the first, unless a file of the package has the version of that dependency.
 
-**Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a breaking change, `feat`, `fix` or `perf` counts as a patch and is listed under fixes. The line is `revert "check folders"`. release-please is different here: it lists each revert under "Reverts", keeps the line of the original too, and counts both.
+**Reverts.** The title has to be `revert: ` and the original title, such as `revert: feat: check folders`. GitHub's own `Revert "..."` fails the title check, as it does today. If the original isn't released yet, neither is in the changelog or counts for the version. If it is, the revert of a change that made a release counts as a patch and is listed in the section of `fix`. If the change was only listed, such as `refactor` in the example above, the revert is listed in the same section and makes no release. The line is `revert "check folders"`. release-please is different here: it lists each revert under "Reverts", keeps the line of the original too, and counts both.
 
 The title in a revert may end with the number of the pull request, such as `revert: feat: check folders (#15)`. Without a number, the last pull request with that title is the one. A revert of a revert brings the original back.
 
@@ -214,7 +246,7 @@ Starting from 1.2.3:
 
 The date is the day of the last commit that Birgus read, in UTC. So running it again gives the same entry.
 
-The order is breaking changes, features, fixes, performance, and then the new versions of dependencies. Within a section, the oldest comes first. A breaking change is only listed under breaking changes. The first release has no link to compare with. A release without changes says so, such as "No changes since 1.3.0-beta.2."
+The order is breaking changes, features, fixes, performance, the other sections of `[types]` in the order of the file, and then the new versions of dependencies. Types with the same section share it. If a type has the section "Dependencies", its changes come above the new versions. Within a section, the oldest comes first. A breaking change is only listed under breaking changes. The first release has no link to compare with. A release without changes says so, such as "No changes since 1.3.0-beta.2."
 
 Old release-please entries stay as they are, and Birgus can read their headings.
 

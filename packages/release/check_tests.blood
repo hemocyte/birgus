@@ -117,6 +117,15 @@ test "changes that will never be released" {
     assert found(TWO, "fix: b | docs/b", ["", ""], |mut proposal: Proposal| { proposal.has_title = false })? == ""
 }
 
+test "types of the repository that will never be released" {
+    let config = "${TWO}[types]\nsecurity = { release = 'patch', section = 'Security' }\ndocs = { section = 'Guides' }\nwip = {}"
+    for title in ["security: b", "docs: b", "wip!: b"] {
+        assert found(config, "${title} | docs/b", ["", ""], nothing)? ==
+            "warning: no package has the files that this changes, so `${title}` will never be released"
+    }
+    assert found(config, "wip: b | docs/b", ["", ""], nothing)? == ""
+}
+
 priv fn put(lines: str, notes: [(str, str)]) -> str fails { Problem } {
     found(TWO, lines, ["", ""], |mut proposal: Proposal| {
         for (path, text) in notes { proposal.repository.notes.push(note(path, text)) }
@@ -162,4 +171,10 @@ test "a release that's on its way counts for the version of a dependency" {
     // Both are merged, but neither has its tag yet.
     let lines = "${RELEASED}fix: b | core/b cli/b\nchore: release core\nchore: release cli\ndocs: c"
     for text in ["core 1.0.0", "core 1.0.1"] { assert naming(text, lines, ["## 1.0.1\n## 1.0.0\n", "## 1.0.1\n## 1.0.0\n"], "fix/it")? == "" }
+}
+
+test "a wrong title gets the types of the repository" {
+    let types = read_config("[types]\nsecurity = {}")?.types
+    assert check_title(types, "security: a") is .None
+    if check_title(types, "deps: a") is .Some(problem) { assert problem.text.contains("ci, chore, revert, style, security. For example") } else { assert false }
 }

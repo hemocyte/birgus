@@ -95,7 +95,7 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
     for package in 0..config.packages.len() {
         if counts_for(config, package, commit) { counts = true }
     }
-    if !counts && read_title(config.types, commit.subject) is .Some(title) && title.step(config.types) != .Stay {
+    if !counts && read_title(config.types, commit.subject) is .Some(title) && section_of(config.types, title).is_some() {
         out.push(Finding { text: "no package has the files that this changes, so `${commit.subject}` will never be released", warning: true })
     }
     let own = Repository {

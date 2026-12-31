@@ -9,7 +9,10 @@ priv fn check(folder: str) -> Vec<Line> needs { std.sys.Process, std.sys.Fs, std
     // The action always sets the title, also when there's no pull request.
     if only_title && title == .Some("") { title = .None }
     if title is .Some(text) {
-        if release.check_title(release.built_in_types(), text) is .Some(problem) { out.push(Line { text: problem.text.clone(), kind: .Error }) }
+        // Without a configuration that Birgus can read, nobody knows which types the repository has.
+        if find_types(folder) is .Some(types) && release.check_title(types, text) is .Some(problem) {
+            out.push(Line { text: problem.text.clone(), kind: .Error })
+        }
     } else if in_pull_request() {
         out.push(Line { text: "BIRGUS_TITLE has to be the title of the pull request", kind: .Error })
     }
@@ -26,6 +29,14 @@ priv fn check(folder: str) -> Vec<Line> needs { std.sys.Process, std.sys.Fs, std
     for line in found { out.push(line.clone()) }
     if out.is_empty() { out.push(Line { text: "ok" }) }
     out
+}
+
+/// The types that a title can have: the ones of the pull request, so that it can add a type and use it.
+priv fn find_types(folder: str) -> Option<Vec<release.CommitType>> needs { std.sys.Process, std.sys.Fs } {
+    try {
+        let text = read_file(find_root(folder)?, release.CONFIG)?
+        if text is .Some(found) { .Some(release.read_config(found)?.types) } else { .Some(release.built_in_types()) }
+    } catch { release.Problem { .. } => .None }
 }
 
 priv fn in_pull_request() -> bool needs { std.sys.Env } { (std.sys.Env.var("GITHUB_EVENT_NAME") ?? "").starts_with("pull_request") }

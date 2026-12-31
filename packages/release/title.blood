@@ -45,7 +45,7 @@ priv const SCOPE: Option<regex.Matcher> =
 /// one space before the text.
 pub fn read_title(types: [CommitType], title: str) -> Option<Title> {
     let at = 0
-    while at < title.len() && std.text.is_ascii_alpha(title.byte(at)) { at = at + 1 }
+    while at < title.len() && (std.text.is_ascii_alnum(title.byte(at)) || title.byte(at) == '-') { at = at + 1 }
     let kind = title[..at].clone()
     if find_type(types, kind).is_none() { return .None }
     let scope = ""

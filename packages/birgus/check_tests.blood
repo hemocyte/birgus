@@ -35,6 +35,17 @@ test "check in a workflow" {
         // The title and the files are both wrong.
         put(folder, "version", "v 0.2.0")?
         assert run_check(folder, [("BIRGUS_TITLE", "b")])?.ends_with("\nerror: version doesn't have `v 0.1.0`\n")
+        put(folder, "version", "v 0.1.0")?
+
+        // The types come from the pull request, so it can add one and use it.
+        assert run_check(folder, [("BIRGUS_TITLE", "security: b")])?.starts_with("1 error: the title `security: b` isn't")
+        put(folder, "birgus.toml", "${SIMPLE}[types]\nsecurity = { release = 'patch', section = 'Security' }")?
+        assert run_check(folder, [("BIRGUS_TITLE", "security: b")])? == "0 ok\n"
+        assert run_check(folder, [("BIRGUS_TITLE", "b")])?.contains(", security. For example")
+
+        // Nobody knows the types of a configuration with a mistake.
+        put(folder, "birgus.toml", "[types]\nsecurity = 1")?
+        assert run_check(folder, [("BIRGUS_TITLE", "security: b")])?.starts_with("1 error: birgus.toml: `types.security` has to be a table")
         put(folder, "birgus.toml", "nxt = '1.0.0'")?
         assert run_check(folder, [])? == "1 error: birgus.toml: there's no key `nxt`\n"
     }

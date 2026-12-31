@@ -54,6 +54,7 @@ pub fn read_config(text: str) -> Config fails { Problem } {
     for entry in entries {
         match entry.key {
             "draft" => { config.draft = read_bool(entry, "")? }
+            "types" => { config.types = read_types(entry)? }
             "packages" => {
                 let .Table(members) = entry.value else { fail wrong(entry.key, "a table, such as [packages.cli]") }
                 if members.is_empty() { fail wrong(entry.key, "a table, such as [packages.cli]") }
@@ -70,7 +71,7 @@ pub fn read_config(text: str) -> Config fails { Problem } {
                 fail Problem { text: "birgus.toml: `${entry.key}` only means something with several packages" }
             }
             _ if config.named => {
-                fail Problem { text: "birgus.toml: there's no key `${entry.key}` above the packages, only `draft` and `pull_requests`" }
+                fail Problem { text: "birgus.toml: there's no key `${entry.key}` above the packages, only `draft`, `pull_requests` and `types`" }
             }
             _ => read_key(mut unit, entry, "")?
         }
@@ -135,6 +136,67 @@ pub fn Unit.next_key(unit: Unit) -> str {
     std.text.from_utf8_lossy(out)
 }
 
+/// The built-in types with the changes from `[types]`.
+priv fn read_types(entry: toml.Entry) -> Vec<CommitType> fails { Problem } {
+    let .Table(members) = entry.value else { fail wrong(entry.key, "a table, such as [types]") }
+    let out = built_in_types()
+    for member in members {
+        let name = member.key.clone()
+        let key = "types.${name}"
+        match name {
+            "chore" => fail Problem { text: "birgus.toml: `${key}` can't be changed, because Birgus uses it for its own release pull requests" }
+            "revert" => fail Problem { text: "birgus.toml: `${key}` can't be changed, because reverts have rules of their own" }
+            _ if !is_type_name(name) => {
+                fail Problem { text: "birgus.toml: a type can't be called `${name}`. Use lowercase letters, digits and `-`, with a letter first" }
+            }
+            _ => {}
+        }
+        let .Table(keys) = member.value else { fail wrong(key, "a table, such as { section = \"Security\" }") }
+        let kind = find_type(out, name) ?? CommitType { name: name.clone() }
+        for one in keys { read_type_key(mut kind, one, "${key}.")? }
+        if kind.step != .Stay && kind.section.is_empty() {
+            fail wrong("${key}.section", "the title of a section, because `${name}` makes a release")
+        }
+        // The types that always have a section keep their place, and the others get the order of the file.
+        let at = position(out, name)
+        if at is .Some(i) && !out[i].section.is_empty() {
+            out[i] = kind
+        } else {
+            out = [one.clone() for one in out if one.name != name]
+            out.push(kind)
+        }
+    }
+    out
+}
+
+priv fn read_type_key(mut kind: CommitType, entry: toml.Entry, prefix: str) fails { Problem } {
+    let key = "${prefix}${entry.key}"
+    match entry.key {
+        "release" => {
+            kind.step = match read_text(entry, prefix)? {
+                "minor" => .Minor
+                "patch" => .Patch
+                "none" => .Stay
+                _ => fail wrong(key, "\"minor\", \"patch\" or \"none\". For a major version, a title has a `!`")
+            }
+        }
+        "section" => {
+            let title = read_text(entry, prefix)?
+            if title != title.trim() || has_control(title) { fail wrong(key, "one line without spaces around it") }
+            if title == BREAKING { fail wrong(key, "another title, because that section is for titles with a `!`") }
+            kind.section = title
+        }
+        _ => fail Problem { text: "birgus.toml: there's no key `${key}`" }
+    }
+}
+
+priv fn position(types: [CommitType], name: str) -> Option<u64> {
+    for i in 0..types.len() {
+        if types[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
 priv fn read_unit(member: toml.Entry) -> Unit fails { Problem } {
     let unit = Unit { name: member.key.clone() }
     if !is_name(unit.name) {
@@ -145,7 +207,7 @@ priv fn read_unit(member: toml.Entry) -> Unit fails { Problem } {
         match entry.key {
             "depends" => { unit.depends = read_texts(entry, "packages.${unit.name}.")? }
             "latest" => { unit.latest = read_bool(entry, "packages.${unit.name}.")? }
-            "draft" | "pull_requests" => {
+            "draft" | "pull_requests" | "types" => {
                 fail Problem { text: "birgus.toml: `${entry.key}` goes above the packages, because it's for all of them" }
             }
             _ => read_key(mut unit, entry, "packages.${unit.name}.")?
@@ -299,6 +361,18 @@ priv fn is_tag(tag: str) -> bool {
         if part.is_empty() || part.starts_with(".") || part.starts_with("-") || part.ends_with(".") || part.ends_with(".lock") { return false }
     }
     has_only(tag, "-_./@+") && !tag.contains("..")
+}
+
+priv fn is_type_name(name: str) -> bool {
+    if name.is_empty() || !std.text.is_ascii_alpha(name.byte(0)) { return false }
+    has_only(name, "-") && name == std.text.ascii_lower_str(name)
+}
+
+priv fn has_control(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < 0x20 || text.byte(i) == 0x7f { return true }
+    }
+    false
 }
 
 priv fn is_stage(stage: str) -> bool { std.text.is_ascii_alpha(stage.byte(0)) && has_only(stage, "-") }

@@ -19,7 +19,7 @@ priv fn check(folder: str) -> Vec<release.Finding> needs { std.sys.Process, std.
 
 priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
     let root = find_root(folder)?
-    let loaded = load(folder)?
+    let loaded = load(folder, .Folder)?
     let base = find_base(root)?
     let commits = read_history(root, base)?.commits
     // A release from after the branches split has a tag too, but the files here don't have its version.
@@ -80,25 +80,4 @@ priv fn read_difference(root: str, base: str) -> release.Commit needs { std.sys.
         at = at + 2
     }
     commit
-}
-
-/// A file as it was in a commit, or nothing if it wasn't there.
-priv fn read_old(root: str, commit: str, path: str) -> Option<str> needs { std.sys.Process } fails { release.Problem } {
-    if git(root, ["ls-tree", "-z", "--full-tree", commit.clone(), "--", path.clone()])?.is_empty() { return .None }
-    .Some(git(root, ["show", "--no-textconv", "${commit}:${path}"])?)
-}
-
-/// Shows what `check` found. A workflow on GitHub puts errors and warnings on the page of its run.
-priv fn show_findings(findings: [release.Finding], in_actions: bool) -> str {
-    let out = ""
-    for finding in findings {
-        let kind = if finding.warning { "warning" } else { "error" }
-        let text = plain(finding.text)
-        if in_actions {
-            out.push("::${kind}::${text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")}\n")
-        } else {
-            out.push("${kind}: ${text}\n")
-        }
-    }
-    if out.is_empty() { "ok\n" } else { out }
 }

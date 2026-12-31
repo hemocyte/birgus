@@ -1,0 +1,10 @@
+namespace birgus
+
+test "why GitHub refused something" {
+    let refusal = read_refusal("gh: Not Found (HTTP 404)\n")
+    assert refusal.status == 404 && refusal.text == "Not Found (HTTP 404)"
+    refusal = read_refusal("gh: Validation Failed (HTTP 422)\nReference (HTTP x) already exists")
+    assert refusal.status == 422 && refusal.text == "Validation Failed (HTTP 422)\nReference (HTTP x) already exists"
+    refusal = read_refusal("error connecting to api.github.com")
+    assert refusal.status == 0 && refusal.text == "error connecting to api.github.com"
+}

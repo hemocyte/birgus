@@ -31,7 +31,7 @@ priv fn merge(folder: str, title: str, path: str) needs { std.sys.Process, std.s
 
 /// Merges the release pull request for a package, and gives its title. It makes the changes that `birgus pr` will make.
 priv fn ship(folder: str, package: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem, std.sys.IoError } {
-    let loaded = load(folder)?
+    let loaded = load(folder, .Folder)?
     let config = loaded.config
     let plan = release.make_plan(config, loaded.repository)?
     for packages in release.pull_requests(config, plan) {
@@ -87,7 +87,7 @@ test "a whole preview" {
             commit(folder, "feat: one (#7)")?
             put(folder, ".changes/two.md", "Not yet.\n")?
             commit(folder, "Not a title \u{1b}[31m")?
-            let history = load(folder)?.repository.commits
+            let history = load(folder, .Folder)?.repository.commits
             let hash = history[1].hash.clone()
             assert see(folder) == "chore: release 1.0.0
 
@@ -122,7 +122,7 @@ Birgus can't read these titles, so they aren't in the changelog:
 "
             assert ship(folder, 0)? == "chore: release 1.0.0"
             assert see(folder).starts_with("Nothing to release.\n")
-            let after = load(folder)?
+            let after = load(folder, .Folder)?
             assert after.files.lookup("version") == .Some("# Ours\nv 1.0.0\n")
             assert after.files.lookup("birgus.toml") == .Some("draft = true\n[[files]]\npath = 'version'\ntext = 'v {version}'\n")
             assert !after.paths.contains(".changes/one.md")
@@ -154,7 +154,7 @@ test "a package goes through its prereleases" {
             assert ship(folder, 0)? == "chore: release 1.3.0-beta.1"
             merge(folder, "fix: d", "d")?
             assert ship(folder, 0)? == "chore: release 1.3.0-beta.2"
-            let beta = load(folder)?
+            let beta = load(folder, .Folder)?
             assert beta.files.lookup("version") == .Some("v 1.3.0-beta.2") && beta.files.lookup("install") == .Some("v 1.2.3")
             assert beta.paths.contains(".changes/b.md")
             put(folder, "birgus.toml", "prerelease = 'rc'\n${files}")?
@@ -163,7 +163,7 @@ test "a package goes through its prereleases" {
             put(folder, "birgus.toml", files)?
             commit(folder, "chore: end the prereleases")?
             assert ship(folder, 0)? == "chore: release 1.3.0"
-            let stable = load(folder)?
+            let stable = load(folder, .Folder)?
             assert stable.files.lookup("version") == .Some("v 1.3.0") && stable.files.lookup("install") == .Some("v 1.3.0")
             assert !stable.paths.contains(".changes/b.md")
             let entries = (stable.files.lookup("CHANGELOG.md") ?? "").split("\n## ")
@@ -195,7 +195,7 @@ test "one release pull request for two packages" {
             assert ship(folder, 1)? == "chore: release core 0.1.0, cli 0.1.0"
             merge(folder, "fix: a", "core/a")?
             assert ship(folder, 1)? == "chore: release core 0.1.1, cli 0.1.1"
-            let loaded = load(folder)?
+            let loaded = load(folder, .Folder)?
             assert loaded.files.lookup("core/version") == .Some("core 0.1.1") && loaded.files.lookup("cli/version") == .Some("cli 0.1.1")
             assert (loaded.files.lookup("cli/CHANGELOG.md") ?? "").contains("### Dependencies\n\n* Update core to 0.1.1\n")
             assert ship(folder, 1)? == "nothing"
@@ -244,7 +244,7 @@ test "what Git and the folder can look like" {
             run_git(folder, ["merge", "--quiet", "--no-ff", "--message", "fix: the merge counts", "side"])?
             run_git(folder, ["mv", "sub", "gone"])?
             commit(folder, "docs: moved")?
-            let loaded = load("${folder}/gone")?
+            let loaded = load("${folder}/gone", .Folder)?
             let commits = loaded.repository.commits
             assert [commit.subject.clone() for commit in commits] == ["chore: start", "fix: the merge counts", "docs: moved"]
             assert commits[1].added == ["sub/line\nbreak é"]

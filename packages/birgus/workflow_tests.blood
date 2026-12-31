@@ -1,0 +1,22 @@
+namespace birgus
+
+test "warnings and errors on the page of the run" {
+    let lines = [Line { text: "one" }, Line { text: "two\n50%\u{1b}", kind: .Warning }, Line { text: "three", kind: .Error }]
+    assert show_lines(lines, false) == "one\nwarning: two\n50%?\nerror: three\n"
+    assert show_lines(lines, true) == "one\n::warning::two%0A50%25?\n::error::three\n"
+}
+
+test "the summary on the page of the run" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let vars = std.sys.EnvMap.from([("GITHUB_STEP_SUMMARY", "${folder}/summary")])?
+        provide { std.sys.Env.Fixed(move vars) } {
+            write_summary("Heading", [Line { text: "Made <b>" }, Line { text: "@x", kind: .Warning }])?
+        }
+        assert std.sys.Fs.read_text("${folder}/summary")? == "### Heading\n\n* Made &lt;b>\n* ⚠ @&#8203;x\n\n"
+        // Outside a workflow there's nowhere to write.
+        provide { std.sys.Env.Empty } { write_summary("Heading", [])? }
+    }
+}

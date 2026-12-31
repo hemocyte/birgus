@@ -1,0 +1,66 @@
+/// What a release pull request says about itself.
+namespace release
+
+/// The end of the text of every pull request that Birgus opens. It never closes one without it.
+priv const OWN: str = "<!-- birgus: release pull request -->"
+
+/// GitHub allows 65,536 characters.
+priv const PULL_REQUEST_LIMIT: u64 = 60000
+
+pub fn is_own(text: str) -> bool { text.trim().ends_with(OWN) }
+
+/// The text of the release pull request for some packages.
+pub fn pull_request_text(config: Config, repository: Repository, plan: [Outlook], packages: Vec<u64>, link: str, date: str) -> str fails { Problem } {
+    let parts: Vec<str> = [
+        "Merge this to release what's below. Birgus updates it after every push to `main`, and overwrites what others change in its branch. To add something to the changelog, use a note in `.changes`.",
+    ]
+    for outlook in plan {
+        if !packages.contains(outlook.package) { continue }
+        let unit = config.packages[outlook.package]
+        let .Some(release) = outlook.release else { continue }
+        if !unit.name.is_empty() { parts.push("# ${unit.name}") }
+        // The comment is only for the changelog.
+        parts.push(write_entry(unit, release, link, date).replace("${hidden_comment(release.read)}\n", "").trim())
+        for name in release.behind {
+            parts.push("**${name} has changes that aren't released yet.** If ${unit.name} needs them, release ${name} first.")
+        }
+    }
+    let unread: Vec<str> = []
+    for outlook in plan {
+        if !packages.contains(outlook.package) { continue }
+        for title in outlook.unread {
+            let line = "* ${title.commit[..std.num.min(7, title.commit.len())]} ${escape_line(title.subject)}"
+            if !unread.contains(line) { unread.push(line) }
+        }
+    }
+    if !unread.is_empty() { parts.push("### Titles that Birgus can't read\n\nThese aren't in the changelog:\n\n${std.text.join(unread, "\n")}") }
+    let idle = ["* ${escape_line(problem.text)}" for problem in idle_notes(config, repository)?]
+    if !idle.is_empty() { parts.push("### Notes that no changelog will have\n\n${std.text.join(idle, "\n")}") }
+    let text = shorten(std.text.join(parts, "\n\n"), PULL_REQUEST_LIMIT, "The rest is in the files of this pull request.")
+    "${text}\n\n${OWN}\n"
+}
+
+/// Whether two texts say the same, apart from the dates in the headings of a changelog and the hidden comments below
+/// them. GitHub also changes the ends of lines.
+pub fn says_the_same(a: str, b: str) -> bool { without_dates(a) == without_dates(b) }
+
+priv fn without_dates(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.replace("\r\n", "\n").trim().split("\n") {
+        if line.starts_with(COMMENT) && line.ends_with(COMMENT_END) && line != OWN { continue }
+        let end = if heading_version(line).is_some() { line.find(" (") ?? line.len() } else { line.len() }
+        out.push(line[..end].clone())
+    }
+    std.text.join(out, "\n")
+}
+
+/// Keeps the lines at the start that fit into a limit, and says where the rest is.
+pub fn shorten(text: str, limit: u64, rest: str) -> str {
+    if text.len() <= limit { return text.clone() }
+    let out = ""
+    for line in text.split("\n") {
+        if out.len() + line.len() + rest.len() + 2 > limit { break }
+        out.push("${line}\n")
+    }
+    "${out.trim()}\n\n${rest}"
+}

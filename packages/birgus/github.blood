@@ -1,0 +1,103 @@
+/// What Birgus asks from GitHub, all of it through `gh`.
+namespace birgus
+
+/// Why GitHub didn't do something. The status is 0 if there was no answer.
+priv struct Refusal {
+    status: u64
+    text: str
+}
+
+/// Sends one request to GitHub's API and gives the answer. An empty body sends none.
+priv fn call(method: str, path: str, body: str) -> str needs { std.sys.Process } fails { Refusal } {
+    let args: Vec<str> = ["api", "--method", method.clone(), path.clone()]
+    if !body.is_empty() {
+        args.push("--input")
+        args.push("-")
+    }
+    run_gh(args, body)?
+}
+
+/// Every item of a list, which GitHub gives in pages.
+priv fn list<T: std.Json>(path: str) -> Vec<T> needs { std.sys.Process } fails { release.Problem } {
+    let answer = run_gh(["api", "--paginate", "--slurp", path.clone()], "") catch { refusal => fail explain(refusal, path) }
+    let pages = read_json<Vec<Vec<T>>>(answer)?
+    let out: Vec<T> = []
+    for page in move pages {
+        for item in move page { out.push(move item) }
+    }
+    out
+}
+
+/// Asks for one thing, or gives nothing if it doesn't exist.
+priv fn look_up<T: std.Json>(path: str) -> Option<T> needs { std.sys.Process } fails { release.Problem } {
+    let answer = call("GET", path, "") catch { refusal => {
+        if refusal.status == 404 { return .None }
+        fail explain(refusal, path)
+    } }
+    .Some(read_json<T>(answer)?)
+}
+
+/// Asks GitHub to change something.
+priv fn change(method: str, path: str, body: str) -> str needs { std.sys.Process } fails { release.Problem } {
+    call(method, path, body) catch { refusal => fail explain(refusal, path) }
+}
+
+priv fn read_json<T: std.Json>(text: str) -> T fails { release.Problem } {
+    std.json.decode<T>(text) catch { problem => fail release.Problem { text: "can't read the answer from GitHub: ${problem}" } }
+}
+
+priv fn explain(refusal: Refusal, path: str) -> release.Problem {
+    release.Problem { text: "GitHub refused ${path}: ${refusal.text}" }
+}
+
+priv fn run_gh(args: Vec<str>, input: str) -> str needs { std.sys.Process } fails { Refusal } {
+    let command = std.sys.Command { args: args.clone(), ..std.sys.command("gh") }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch { problem => fail Refusal { status: 0, text: "can't run gh: ${problem}" } }
+    let sent = try child.write_all(input)
+    let output = std.sys.IoChild.close(move child) catch { problem => fail Refusal { status: 0, text: "can't run gh: ${problem}" } }
+    if output.status == (std.sys.Exit.Code { code: 0 }) && sent.is_ok() { return output.stdout.clone() }
+    fail read_refusal(output.stderr)
+}
+
+/// Reads what `gh` says about a request that failed, such as `gh: Not Found (HTTP 404)`.
+priv fn read_refusal(said: str) -> Refusal {
+    let text = said.trim()
+    if text.starts_with("gh: ") { text = text[4..].clone() }
+    let status: u64 = 0
+    for part in text.split("(HTTP ") {
+        let number: Option<u64> = try std.num.parse_u64(part[..part.find(")") ?? 0])
+        status = number ?? status
+    }
+    Refusal { status, text }
+}
+
+/// A text as JSON, with its quotes.
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+@derive(std.Json)
+priv struct HubRef { object: HubObject }
+
+@derive(std.Json)
+priv struct HubObject { sha: str }
+
+@derive(std.Json)
+priv struct HubComparison { status: str }
+
+/// The owner and name of the repository on GitHub.
+priv fn find_repository(loaded: Loaded) -> str fails { release.Problem } {
+    let parts = loaded.link.split("/")
+    if parts.len() < 5 { fail release.Problem { text: "it isn't clear which repository on GitHub this is. Set GITHUB_REPOSITORY, such as `hemocyte/birgus`" } }
+    "${parts[parts.len() - 2]}/${parts[parts.len() - 1]}"
+}
+
+/// Whether the commit that's checked out is the last one on `main`. Fails if it isn't on `main` at all.
+priv fn is_tip(loaded: Loaded, repository: str) -> bool needs { std.sys.Process } fails { release.Problem } {
+    let commits = loaded.repository.commits
+    let head = commits[commits.len() - 1].hash
+    let .Some(tip) = look_up<HubRef>("repos/${repository}/git/ref/heads/main")? else { fail release.Problem { text: "${repository} has no branch main" } }
+    if tip.object.sha == head { return true }
+    // GitHub compares from the first to the second, so `ahead` means that main has more.
+    let compared = look_up<HubComparison>("repos/${repository}/compare/${head}...main?per_page=1")?
+    if compared is .Some(HubComparison { status }) && status == "ahead" { return false }
+    fail release.Problem { text: "${short(head)} isn't on main, and Birgus only releases from there" }
+}

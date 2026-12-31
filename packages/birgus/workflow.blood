@@ -1,0 +1,51 @@
+/// What Birgus reads from a workflow on GitHub, and what it writes for one.
+namespace birgus
+
+priv fn in_workflow() -> bool needs { std.sys.Env } { std.sys.Env.var("GITHUB_ACTIONS") == .Some("true") }
+
+@derive(Copy, Eq)
+priv enum Kind {
+    Done
+    Warning
+    Error
+}
+
+/// Something that Birgus did, or that somebody should know.
+priv struct Line {
+    text: str
+    kind: Kind = .Done
+}
+
+/// Shows what Birgus did. A workflow on GitHub puts errors and warnings on the page of its run.
+priv fn show_lines(lines: [Line], in_actions: bool) -> str {
+    let out = ""
+    for line in lines {
+        let text = plain(line.text)
+        let name = match line.kind {
+            .Done => {
+                out.push("${text}\n")
+                continue
+            }
+            .Warning => "warning"
+            .Error => "error"
+        }
+        out.push(if in_actions { "::${name}::${for_command(text)}\n" } else { "${name}: ${text}\n" })
+    }
+    out
+}
+
+/// A text for a command of a workflow, which has to stay on one line.
+priv fn for_command(text: str) -> str { text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A") }
+
+/// Adds what Birgus did to the summary on the page of the run.
+priv fn write_summary(heading: str, lines: [Line]) needs { std.sys.Fs, std.sys.Env } fails { release.Problem } {
+    let .Some(path) = std.sys.Env.var_non_empty("GITHUB_STEP_SUMMARY") else { return }
+    let shown = ["* ${if line.kind == .Done { "" } else { "⚠ " }}${release.escape_line(plain(line.text))}\n" for line in lines]
+    append(path, "### ${heading}\n\n${std.text.join(shown, "")}\n")?
+}
+
+priv fn append(path: str, text: str) needs { std.sys.Fs } fails { release.Problem } {
+    let file = std.sys.Fs.open(path, .Append) catch { problem => fail release.Problem { text: "can't write ${path}: ${problem}" } }
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, text) catch { problem => fail release.Problem { text: "can't write ${path}: ${problem}" } }
+}

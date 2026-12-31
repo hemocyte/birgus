@@ -7,6 +7,7 @@ priv const HELP: str = "usage: birgus <command>
 
   check      check a pull request: its title, birgus.toml, and the versions in the files
   preview    print the next versions and changelogs, and change nothing
+  pr         open, update or close the release pull requests, on main
   --version  print the version of Birgus
   --help     print this
 "
@@ -33,18 +34,36 @@ priv fn answer(args: Vec<str>, folder: str) -> Answer needs { std.sys.Process, s
     match args[0] {
         "check" => {
             let findings = check(folder)
-            let status: u8 = 0
-            for finding in findings {
-                if !finding.warning { status = 1 }
-            }
-            Answer { text: show_findings(findings, std.sys.Env.var("GITHUB_ACTIONS") == .Some("true")), status }
+            let lines = [Line { text: finding.text.clone(), kind: if finding.warning { .Warning } else { .Error } } for finding in findings]
+            if lines.is_empty() { lines.push(Line { text: "ok" }) }
+            Answer { text: show_lines(lines, in_workflow()), status: if has_error(lines) { 1 } else { 0 } }
         }
         "preview" => {
-            let text = try { preview(load(folder)?)? } catch { release.Problem { text } => return Answer { text: "birgus: ${plain(text)}\n", status: 1 } }
+            let text = try { preview(load(folder, .Folder)?)? } catch { release.Problem { text } => return Answer { text: "birgus: ${plain(text)}\n", status: 1 } }
             Answer { text }
+        }
+        "pr" => {
+            let lines: Vec<Line> = []
+            let done = try make_pulls(folder, mut lines)
+            report("Release pull requests", lines, move done)
         }
         "--version" => Answer { text: "Birgus ${VERSION}\n" }
         "--help" => Answer { text: HELP }
         _ => Answer { text: HELP, status: 2 }
     }
+}
+
+/// Shows what a command did on GitHub, and why it stopped if it did.
+priv fn report(heading: str, lines: [Line], move done: Result<(), release.Problem>) -> Answer needs { std.sys.Fs, std.sys.Env } {
+    let all = lines.to_vec()
+    if done is .Err(problem) { all.push(Line { kind: .Error, text: problem.text.clone() }) }
+    if (try write_summary(heading, all)) is .Err(problem) { all.push(Line { kind: .Error, text: problem.text.clone() }) }
+    Answer { text: show_lines(all, in_workflow()), status: if has_error(all) { 1 } else { 0 } }
+}
+
+priv fn has_error(lines: [Line]) -> bool {
+    for line in lines {
+        if line.kind == .Error { return true }
+    }
+    false
 }

@@ -105,3 +105,107 @@ test "a fork can't pretend to be the release pull request" {
         assert run_check(folder, variables[..2])? == refused
     }
 }
+
+priv const ONLY_TITLE: str = "only checked the title, because there's no birgus.toml"
+
+/// Starts a repository on `main` without a `birgus.toml`, and a branch for a pull request.
+priv fn begin_without_config(folder: str) needs { std.sys.Process, std.sys.Fs } fails { release.Problem, std.sys.IoError } {
+    run_git(folder, ["init", "--quiet", "--initial-branch", "main"])?
+    merge(folder, "docs: a", "a")?
+    run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+    run_git(folder, ["switch", "--quiet", "--create", "side"])?
+    merge(folder, "wip", "b")?
+}
+
+test "only the title without a birgus.toml" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin_without_config(folder)?
+        assert run_check(folder, [("BIRGUS_TITLE", "feat: b"), ("GITHUB_BASE_REF", "main")])? == "0 ${ONLY_TITLE}\n"
+        let wrong = run_check(folder, [("BIRGUS_TITLE", "b")])?
+        assert wrong.starts_with("1 error: the title `b` isn't a conventional commit.")
+        assert wrong.ends_with("\n${ONLY_TITLE}\n")
+
+        // Without a title either, there's nothing to check. The action sets an empty one outside a pull request.
+        for said in [run_check(folder, [])?, run_check(folder, [("BIRGUS_TITLE", ""), ("GITHUB_EVENT_NAME", "push")])?] {
+            assert said.starts_with("1 error: there's nothing to check, because there's no birgus.toml in ")
+            assert said.ends_with(" and no title in BIRGUS_TITLE\n")
+        }
+        assert run_check(folder, [("GITHUB_EVENT_NAME", "pull_request")])? == "1 error: BIRGUS_TITLE has to be the title of the pull request\n"
+
+        // The other commands still need the file.
+        provide { std.sys.Env.Empty } {
+            for command in ["preview", "release", "pr"] {
+                let said = answer([command.clone()], folder)
+                assert said.status == 1
+                assert said.text.contains("there's no birgus.toml in ")
+            }
+        }
+
+        // A link isn't a missing file.
+        run_git(folder, ["config", "core.symlinks", "true"])?
+        std.sys.Fs.symlink("nowhere", "${folder}/birgus.toml")?
+        assert run_check(folder, [("BIRGUS_TITLE", "feat: b")])? == "1 error: birgus.toml is a symbolic link, and Birgus doesn't follow those\n"
+    }
+}
+
+test "only the title in a checkout without history" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        std.sys.Fs.make_dir_all("${folder}/whole")?
+        begin_without_config("${folder}/whole")?
+        run_git(folder, ["clone", "--quiet", "--depth", "1", "--branch", "side", "file://${folder}/whole", "shallow"])?
+        assert run_check("${folder}/shallow", [("BIRGUS_TITLE", "feat: b"), ("GITHUB_BASE_REF", "main")])? ==
+            "0 ${ONLY_TITLE}. This checkout doesn't have the base branch, so Birgus can't see whether the file was there before\n"
+        assert run_check("${folder}/shallow", [("BIRGUS_TITLE", "b"), ("GITHUB_BASE_REF", "main")])?.starts_with("1 error: the title `b` isn't")
+    }
+}
+
+test "a pull request that removes birgus.toml" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let variables = [("BIRGUS_TITLE", "chore: b"), ("GITHUB_BASE_REF", "main")]
+        let allowed = "0 warning: this removes or renames birgus.toml, so Birgus only checks titles from now on\n${ONLY_TITLE}\n"
+        let refused = "1 error: this removes or renames birgus.toml, but the repository has releases. Put the file back, or take Birgus out of the workflows in the same pull request\n${ONLY_TITLE}\n"
+
+        // This repository only had the file for the titles.
+        begin(folder, "# Only titles")?
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "--create", "side"])?
+        run_git(folder, ["rm", "--quiet", "birgus.toml"])?
+        commit(folder, "wip")?
+        assert run_check(folder, variables)? == allowed
+        // A tag that isn't a version is no release.
+        run_git(folder, ["tag", "vacation"])?
+        assert run_check(folder, variables)? == allowed
+
+        run_git(folder, ["switch", "--quiet", "main"])?
+        put(folder, "birgus.toml", SIMPLE)?
+        put(folder, "version", "v 0.0.0")?
+        commit(folder, "feat: a")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.0" }
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "--create", "rename"])?
+        run_git(folder, ["mv", "birgus.toml", "old.toml"])?
+        commit(folder, "wip")?
+        assert run_check(folder, variables)? == refused
+        // The changelog has the version before there's a tag.
+        run_git(folder, ["tag", "--delete", "v0.1.0"])?
+        assert run_check(folder, variables)? == refused
+        // And a project can have tags without a changelog.
+        run_git(folder, ["switch", "--quiet", "main"])?
+        run_git(folder, ["rm", "--quiet", "CHANGELOG.md"])?
+        commit(folder, "docs: no changelog")?
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["rm", "--quiet", "birgus.toml"])?
+        assert run_check(folder, variables)? == allowed
+        run_git(folder, ["tag", "v0.1.0"])?
+        assert run_check(folder, variables)? == refused
+    }
+}

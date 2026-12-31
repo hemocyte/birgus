@@ -12,7 +12,7 @@ These are its commands, for a repository with a [`birgus.toml`](docs/plan.md#con
 
 - `birgus preview` prints the next versions, the entries for the changelogs and every line that would change. It changes nothing.
 - `birgus check` checks `birgus.toml` and the versions in the files, and the title of a pull request if it's in
-  `BIRGUS_TITLE`. It changes nothing either.
+  `BIRGUS_TITLE`. It changes nothing either. Without a `birgus.toml`, it only checks the title.
 - `birgus release` makes the missing tags and releases on GitHub, for a commit of `main`.
 - `birgus pr` opens, updates and closes the release pull requests, for the newest commit of `main`.
 

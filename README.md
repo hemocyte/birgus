@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="128" alt="The logo of Birgus, a coconut crab that lifts a release tag over its head">
+
 # Birgus
 
 Birgus is a release tool, written in [Blood](https://blood-lang.org). It checks the titles of pull requests, keeps a

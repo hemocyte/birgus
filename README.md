@@ -27,7 +27,7 @@ Birgus is named after the coconut crab, a hermit crab that starts in a borrowed 
 with Apple silicon and macOS 15 or newer. Set `platform` to `linux-x64`, `linux-arm64` or `macos-arm64`:
 
 ```sh
-version=0.1.0
+version=0.2.0
 platform=linux-x64
 curl -fLO "https://github.com/hemocyte/birgus/releases/download/v$version/birgus-$version-$platform.tar.gz"
 curl -fLO "https://github.com/hemocyte/birgus/releases/download/v$version/SHA256SUMS"

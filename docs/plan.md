@@ -237,7 +237,7 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | Somebody edits the release branch | The next update overwrites it. Use a note instead |
 | Two pushes at the same time | The Birgus jobs wait for each other |
 
-"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases.
+"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases. After you delete a draft on purpose, don't start any run again, because that also makes the draft again.
 
 If GitHub refuses to make a tag, Birgus stops and says which tag to make on which commit. After you've made it, running it again makes the release.
 

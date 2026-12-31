@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/hemocyte/birgus/compare/v0.1.0...v0.2.0) (2026-12-31)
+<!-- birgus: 4d48eadc42a27b67289beac5a218e4e4159a9d75 -->
+
+### Features
+
+* check only the title without a birgus.toml ([#18](https://github.com/hemocyte/birgus/issues/18)) ([2c8075a](https://github.com/hemocyte/birgus/commit/2c8075a2113e895e7ce0ab18ab0d6fbfed0ca1ca))
+* write the version of a dependency into a package's files ([#24](https://github.com/hemocyte/birgus/issues/24)) ([7c2631b](https://github.com/hemocyte/birgus/commit/7c2631b8b7a61375708a169ea2d26cdd5ec484e1))
+* let a repository add and change the types of titles ([#20](https://github.com/hemocyte/birgus/issues/20)) ([1828d71](https://github.com/hemocyte/birgus/commit/1828d71bf54cb1bb2d1dd2202ea59526d51357a7))
+* let a repository turn off built-in types of titles ([#22](https://github.com/hemocyte/birgus/issues/22)) ([a61ee16](https://github.com/hemocyte/birgus/commit/a61ee164f6dd5ca133e7dc227038481545399f47))
+* keep "Latest" on the highest stable release ([#27](https://github.com/hemocyte/birgus/issues/27)) ([ec1908a](https://github.com/hemocyte/birgus/commit/ec1908a06324e3d757081aadc7fdb3c6498ac1ab))
+* release patches of older versions from release branches ([#28](https://github.com/hemocyte/birgus/issues/28)) ([f846397](https://github.com/hemocyte/birgus/commit/f846397d30d64bd143e712a99bacd5dd0e573ec5))
+* check pull requests to release branches ([#30](https://github.com/hemocyte/birgus/issues/30)) ([4d48ead](https://github.com/hemocyte/birgus/commit/4d48eadc42a27b67289beac5a218e4e4159a9d75))
+
 ## 0.1.0 (2026-12-31)
 <!-- birgus: aa6c9e2659ce1622be626f95cbe9d4ec2fe1716f -->
 

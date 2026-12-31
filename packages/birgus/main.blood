@@ -1,7 +1,7 @@
 /// The `birgus` program.
 namespace birgus
 
-priv const VERSION: str = "0.1.0"
+priv const VERSION: str = "0.2.0"
 
 priv const HELP: str = "usage: birgus <command>
 

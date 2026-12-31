@@ -359,7 +359,7 @@ In the action, `release` also runs `pr` afterwards. With `program`, the action r
 
 Birgus writes the ID of the workflow run at the end of each release, as a hidden comment such as `<!-- birgus-run: 123 -->`. The ID stays the same when somebody runs all jobs again, so the outputs still have the right releases. With `draft`, they leave out what's published already, because nobody can add files to that. Today `find-draft` compares commits instead, which misses a release that a later run had to make.
 
-GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`.
+GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`. Birgus works out that value when it makes the draft. If a higher version is published before this job runs, or before you start it again, the older one still takes "Latest". Then give it back with `gh release edit v1.3.0 --latest`.
 
 ## Security
 

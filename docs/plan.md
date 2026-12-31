@@ -169,11 +169,12 @@ It also fails when:
 - a note has a title with a type that's turned off
 - `paths` has a pattern that matches no file
 - Birgus would refuse the next version, for example because `next` isn't higher than the last one
+- it goes to a [release branch](#release-branches), and it's more than a patch, or `main` can still release the same version
 - it adds `birgus.toml` or a package while the changelog's top version has no tag, because Birgus would release that version. The same goes for a change of `tag` or `changelog`
 
 Just after a release pull request is merged, its version has no tag yet. That's no reason to fail another pull request.
 
-It warns, without failing, when a change that belongs in a changelog touches no package, such as a `feat` or a `fix`, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
+It warns, without failing, when a change that belongs in a changelog touches no package, such as a `feat` or a `fix`, because that change would never be released. It also warns when a note of the pull request won't be under any entry. For a release branch, it warns when `main` has no commit with the same title, because the fix may be missing there.
 
 It looks at the pull request as the one commit that it becomes: everything that's different since the branches split. The action gives it the rest in environment variables: `BIRGUS_TITLE` has the title, and `BIRGUS_HEAD_REPOSITORY` the repository that the branch is in. GitHub sets the others itself. On your own computer there's no title, so it checks everything else.
 
@@ -184,7 +185,7 @@ A pull request can also remove or rename the file. Birgus looks for it on the ba
 - If the repository has releases, the check fails. Otherwise nobody would notice that the versions aren't checked any more, until `birgus release` fails on `main`. A package has releases if there's a tag of it, or a version in its changelog. To stop using Birgus, take it out of the workflows in the same pull request.
 - If it has none, or Birgus can't read the old file, the check passes with a warning. Such a repository may only have had the file for its titles.
 
-It only counts a pull request as the release pull request if the branch is `birgus/release`, or `birgus/release-cli` for a separate one, in the same repository. A fork can't pass by using that name.
+It only counts a pull request as the release pull request if the branch is `birgus/release`, `birgus/release-cli` for a separate one, or `birgus/release@1.2` for a release branch, in the same repository. A fork can't pass by using that name.
 
 ## From commits to versions
 
@@ -245,7 +246,7 @@ Make the branch at the tag of the last stable release of that version:
 git push origin 'v1.2.3^{commit}:refs/heads/release/1.2'
 ```
 
-**Which versions.** `release/1.2` only gets patches, so 1.2.4, 1.2.5 and so on. A feature or a breaking change on it is an error. So that both never want the same version, Birgus waits until a higher version than 1.2.x has a tag. If `main` is still at 1.2.3 or 1.2.4-beta.1, release 1.3.0 or 1.3.0-beta.1 there first. `next = "1.3.0"` does that without a feature.
+**Which versions.** `release/1.2` only gets patches, so 1.2.4, 1.2.5 and so on. A breaking change, a feature or another type with `release = "minor"` is an error there. So that both never want the same version, Birgus waits until a higher version than 1.2.x has a tag. If `main` is still at 1.2.3 or 1.2.4-beta.1, release 1.3.0 or 1.3.0-beta.1 there first. `next = "1.3.0"` does that without a feature.
 
 **The last release** is the highest version with a tag in the history of the branch, the same as on `main`. If that isn't one of 1.2.x, the branch started at the wrong commit, and Birgus stops.
 

@@ -231,7 +231,7 @@ Starting from 1.2.3:
 - A prerelease lists what's new since the previous one. The stable release lists everything since the last stable one.
 - Changing the stage, or removing it after a prerelease, is enough for a release without new commits. Adding one right after a stable release isn't.
 - Birgus refuses a version that isn't higher than the last one, such as going from `rc` back to `beta` for the same number.
-- GitHub marks them as prereleases, and never as "Latest".
+- GitHub marks them as prereleases, and never as "Latest". A stable release is the latest only if no higher stable version has a release, also as a draft.
 
 **The limit:** Birgus only releases from `main`. While a package is in beta, you can't also release a stable fix for it. That needs release branches, which can come later.
 
@@ -359,7 +359,7 @@ In the action, `release` also runs `pr` afterwards. With `program`, the action r
 
 Birgus writes the ID of the workflow run at the end of each release, as a hidden comment such as `<!-- birgus-run: 123 -->`. The ID stays the same when somebody runs all jobs again, so the outputs still have the right releases. With `draft`, they leave out what's published already, because nobody can add files to that. Today `find-draft` compares commits instead, which misses a release that a later run had to make.
 
-GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`.
+GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh release edit "$TAG" --draft=false --latest="$LATEST"`. Birgus works out that value when it makes the draft. If a higher version is published before this job runs, or before you start it again, the older one still takes "Latest". Then give it back with `gh release edit v1.3.0 --latest`.
 
 ## Security
 

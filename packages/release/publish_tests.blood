@@ -45,10 +45,13 @@ test "names, and which release is the latest" {
     let .Some(stable) = read_version("1.2.0") else { assert false; return }
     let .Some(beta) = read_version("1.2.0-beta.1") else { assert false; return }
     assert release_name(one, stable) == "v1.2.0"
-    assert is_latest(one, stable) && !is_latest(one, beta)
+    assert is_latest(one, stable, []) && !is_latest(one, beta, [])
     let two = read_config("[packages.a]\npaths = ['a/**']\n[packages.b]\npaths = ['b/**']\nlatest = true")?
     assert release_name(two.packages[0], beta) == "a 1.2.0-beta.1"
-    assert !is_latest(two.packages[0], stable) && is_latest(two.packages[1], stable) && !is_latest(two.packages[1], beta)
+    assert !is_latest(two.packages[0], stable, []) && is_latest(two.packages[1], stable, []) && !is_latest(two.packages[1], beta, [])
+    // Only a higher stable release of the same package counts.
+    assert is_latest(one, stable, ["v1.2.0", "v1.1.9", "v1.3.0-beta.1", "x2.0.0"]) && !is_latest(one, stable, ["v1.1.9", "v1.2.1"])
+    assert is_latest(two.packages[1], stable, ["a-v2.0.0"]) && !is_latest(two.packages[1], stable, ["b-v2.0.0"])
 }
 
 test "changes that an outdated pull request didn't list" {

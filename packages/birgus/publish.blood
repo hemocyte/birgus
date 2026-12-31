@@ -48,7 +48,7 @@ priv fn make_releases(folder: str, mut lines: Vec<Line>) needs { std.sys.Process
             }
             continue
         }
-        let made = make_release(loaded, repository, package, top.version, commit, run)?
+        let made = make_release(loaded, repository, package, top.version, commit, run, known)?
         lines.push(Line { text: "Made the ${if made.draft { "draft of the release" } else { "release" }} ${name}: ${made.html_url}" })
         known.push(made)
         for item in release.find_late(config, package, loaded.repository, top.read, commit)? {
@@ -105,7 +105,9 @@ priv fn has_release(known: [HubRelease], tag: str) -> bool {
     false
 }
 
-priv fn make_release(loaded: Loaded, repository: str, package: u64, version: release.Version, commit: str, run: Run) -> HubRelease needs { std.sys.Process } fails { release.Problem } {
+priv fn tags_of(releases: [HubRelease]) -> Vec<str> { [one.tag_name.clone() for one in releases] }
+
+priv fn make_release(loaded: Loaded, repository: str, package: u64, version: release.Version, commit: str, run: Run, known: [HubRelease]) -> HubRelease needs { std.sys.Process } fails { release.Problem } {
     let unit = loaded.config.packages[package]
     let tag = unit.tag_of(version)
     // Somebody may have changed the entry since.
@@ -117,7 +119,7 @@ priv fn make_release(loaded: Loaded, repository: str, package: u64, version: rel
         "\"body\":${quoted(text)}",
         "\"draft\":${loaded.config.draft}",
         "\"prerelease\":${!version.is_stable()}",
-        "\"make_latest\":\"${release.is_latest(unit, version)}\"",
+        "\"make_latest\":\"${release.is_latest(unit, version, tags_of(known))}\"",
     ]
     read_json<HubRelease>(change("POST", "repos/${repository}/releases", "{${std.text.join(fields, ",")}}")?)?
 }
@@ -140,7 +142,7 @@ priv fn find_released(config: release.Config, known: [HubRelease], run: Run) -> 
                 version: "${version}",
                 tag: unit.tag_of(version),
                 prerelease: !version.is_stable(),
-                latest: release.is_latest(unit, version),
+                latest: release.is_latest(unit, version, tags_of(known)),
             })
         }
     }

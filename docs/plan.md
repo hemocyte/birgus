@@ -279,7 +279,7 @@ release:
 
 The App needs to write contents and pull requests, and nothing else. It doesn't need issues or workflows. If you log in without a key, the job also needs `id-token: write`, and `contents: read` for the checkout.
 
-When a release pull request gets a new title and new files, CI starts twice. With a `concurrency` group that cancels older runs, only the last one runs to the end.
+When a release pull request gets a new title and new files, CI starts twice. With a `concurrency` group that cancels older runs, only the last one runs to the end. Until then, GitHub shows the pull request as failed.
 
 In the action, `release` also runs `pr` afterwards. With `program`, the action runs a Birgus that you built yourself, instead of a release. Build it in another job, without the App's token. The outputs are:
 

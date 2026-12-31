@@ -2,7 +2,7 @@ name: Birgus
 description: Checks pull requests, or makes tags, releases and release pull requests from birgus.toml.
 inputs:
   command:
-    description: "`check` for a pull request, or `release` for a push to `main`. `release` also updates the release pull requests."
+    description: "`check` for a pull request, or `release` for a push to `main` or a release branch, which has to be checked out. `release` also updates the release pull requests."
     required: true
   token:
     description: "The token of a GitHub App that can write contents and pull requests. Only `release` needs it."

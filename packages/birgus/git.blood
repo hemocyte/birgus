@@ -27,6 +27,11 @@ priv fn find_root(folder: str) -> str needs { std.sys.Process } fails { release.
     if out.ends_with("\n") { out[..out.len() - 1].clone() } else { out }
 }
 
+/// The branch that's checked out, or empty if there's only a commit.
+priv fn read_branch_name(root: str) -> str needs { std.sys.Process } fails { release.Problem } {
+    git(root, ["branch", "--show-current"])?.trim().clone()
+}
+
 /// The history that Birgus reads, and when its last commit was made, in seconds since 1970.
 priv struct History {
     commits: Vec<release.Commit> = []

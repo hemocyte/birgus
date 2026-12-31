@@ -3,7 +3,7 @@ namespace release
 
 /// Everything about a repository that a plan needs.
 pub struct Repository {
-    /// The commits on `main`, from the first to the last.
+    /// The commits on the branch, from the first to the last.
     pub commits: Vec<Commit>
     pub tags: Vec<Tag>
     pub notes: Vec<Note>
@@ -69,7 +69,7 @@ priv struct Done {
     at: u64
 }
 
-/// Works out what's next for each package, in the order of the configuration.
+/// Works out what's next for each package that this branch releases, in the order of the configuration.
 pub fn make_plan(config: Config, repository: Repository) -> Vec<Outlook> fails { Problem } {
     let positions = Map.new<str, u64>()
     for i in 0..repository.commits.len() { positions.insert(repository.commits[i].hash.clone(), i) }
@@ -77,7 +77,9 @@ pub fn make_plan(config: Config, repository: Repository) -> Vec<Outlook> fails {
     let notes = place_notes(config, repository.commits, repository.notes)?
     // A package comes after the ones it depends on, so that it knows their next versions.
     let planned: Vec<Outlook> = []
+    let here = packages_here(config)
     for package in order(config)? {
+        if !here.contains(package) { continue }
         planned.push(look_ahead(config, package, repository, positions, past, notes, planned)?)
     }
     planned.sort_by { (a: Outlook, b: Outlook) -> Ordering => a.package.cmp(b.package) }
@@ -93,7 +95,7 @@ pub fn finished_notes(config: Config, repository: Repository, plan: [Outlook], p
         let here = false
         let finished = true
         for outlook in plan {
-            if note.only is .Some(only) && only != outlook.package { continue }
+            if note.only is .Some(only) && !parts_of(config, outlook.package).contains(only) { continue }
             if !counts_for(config, outlook.package, repository.commits[commit]) { continue }
             let stable = outlook.release is .Some(release) && release.version.is_stable()
             if stable && packages.contains(outlook.package) { here = true } else if outlook.done <= commit { finished = false }
@@ -163,17 +165,17 @@ priv fn look_ahead(
     let unit = config.packages[package]
     let last: Option<Version> = .None
     let stable: Option<Version> = .None
-    let from = first_commit(unit, repository.commits)?
+    let from = first_commit(unit, repository.commits, config.branch.name)?
     let stable_from = from
     let last_at: Option<u64> = .None
     let stable_at: Option<u64> = .None
     let headings = read_headings(repository.changelogs[package])
     if !headings.is_empty() && !has_version(past[package], headings[0].version) {
         let top = headings[0].version.clone()
-        fail about(unit, "${top} is in ${unit.changelog}, but there's no tag ${unit.tag_of(top)} on main. If it exists, get it with `git fetch --tags`")
+        fail about(unit, "${top} is in ${unit.changelog}, but there's no tag ${unit.tag_of(top)} on ${config.branch.name}. If it exists, get it with `git fetch --tags`")
     }
     for done in past[package] {
-        let start = start_after(done, headings, positions, unit)?
+        let start = start_after(done, headings, positions, unit, config.branch.name)?
         if last is .None || last is .Some(version) && done.version.is_higher(version) {
             last = .Some(done.version.clone())
             last_at = .Some(done.at)
@@ -186,6 +188,7 @@ priv fn look_ahead(
         }
     }
     let done = if stable.is_some() { stable_from } else { 0 }
+    if config.branch.series is .Some(series) { check_start(config, series, last, stable)? }
 
     let changes = read_changes(config, package, repository.commits, notes, from)
     let updates = find_updates(config, package, past, planned, from, last_at)
@@ -211,14 +214,28 @@ priv fn look_ahead(
     let all = read_changes(config, package, repository.commits, notes, stable_from)
     let all_updates = find_updates(config, package, past, planned, stable_from, stable_at)
     let all_step = if all_updates.is_empty() { all.step } else { all.step.larger(.Patch) }
+    if config.branch.series is .Some(series) {
+        check_turn(config, series, repository.tags)?
+        for item in all.items {
+            if item.step == .Stay || item.step == .Patch { continue }
+            // The release that the branch starts at has it already, although its changelog doesn't.
+            if positions.lookup(item.commit) is .Some(at) && stable_at is .Some(start) && at <= start { continue }
+            let what = if item.step == .Major { "is a breaking change" } else { "needs a minor version" }
+            fail about(unit, "${config.branch.name} only gets patches, but \"${item.text}\" ${what}")
+        }
+        all_step = .Patch
+    }
     let version = next_version(last, stable, all_step, unit.stage, unit.next)
+    if config.branch.series is .Some(series) && !series.has(version) {
+        fail about(unit, "the next version would be ${version}, but ${config.branch.name} only releases ${series}. Change `next`")
+    }
     let is_stable = version.is_stable()
     if last is .Some(old) && !version.is_higher(old) {
         fail about(unit, "the next version would be ${version}, which isn't higher than ${old}. Change `prerelease` or set `next`")
     }
     let tag = unit.tag_of(version)
     for other in repository.tags {
-        if other.name == tag { fail about(unit, "the next version would be ${version}, but there's a tag ${tag} outside the history of main") }
+        if other.name == tag { fail about(unit, "the next version would be ${version}, but there's a tag ${tag} outside the history of ${config.branch.name}") }
     }
 
     for place in unit.files {
@@ -231,7 +248,8 @@ priv fn look_ahead(
     }
 
     let behind: Vec<str> = []
-    if config.separate {
+    // Nothing releases the other packages from a release branch, so it can't wait for them.
+    if config.separate && config.branch.series.is_none() {
         for name in unit.depends {
             let .Some(at) = find_unit(config, name) else { continue }
             if is_stable && newest(past[at]) is .Some(version) && !version.is_stable() {
@@ -259,7 +277,30 @@ priv fn look_ahead(
     Outlook { package, release: .Some(release), waits_for: "", needs, unread: listed.unread.clone(), done }
 }
 
-/// The releases of a package in the history of `main`. Tags elsewhere don't count.
+/// Checks that a release branch starts at a release of its own versions.
+priv fn check_start(config: Config, series: Series, last: Option<Version>, stable: Option<Version>) fails { Problem } {
+    let unit = config.packages[series.package]
+    let branch = config.branch.name
+    let how = "Make the branch at the tag of the last stable release of ${series}"
+    if last is .Some(version) && !series.has(version) {
+        fail about(unit, "the last release in the history of ${branch} is ${version}, which isn't one of ${series}. ${how}")
+    }
+    let starts_right = stable is .Some(version) && series.has(version)
+    if !starts_right { fail about(unit, "there's no stable release of ${series} in the history of ${branch}. ${how}") }
+}
+
+/// Checks that `main` is done with the versions of a release branch. Otherwise both could want the same one.
+priv fn check_turn(config: Config, series: Series, tags: [Tag]) fails { Problem } {
+    let unit = config.packages[series.package]
+    for tag in tags {
+        let .Some(version) = unit.version_of(tag.name) else { continue }
+        if version.major > series.major || version.major == series.major && version.minor > series.minor { return }
+    }
+    let next = "${series.major}.${series.minor + 1}.0"
+    fail about(unit, "${MAIN} can still release ${series} itself, so ${config.branch.name} has to wait. First release a higher version from ${MAIN}, such as ${next} or a prerelease of it. `next = \"${next}\"` in its birgus.toml does that")
+}
+
+/// The releases of a package in the history of the branch. Tags elsewhere don't count.
 priv fn releases_of(unit: Unit, tags: [Tag], positions: Map<str, u64>) -> Vec<Done> {
     let out: Vec<Done> = []
     for tag in tags {
@@ -271,21 +312,21 @@ priv fn releases_of(unit: Unit, tags: [Tag], positions: Map<str, u64>) -> Vec<Do
 }
 
 /// The first commit to read if there's no release yet.
-priv fn first_commit(unit: Unit, commits: [Commit]) -> u64 fails { Problem } {
+priv fn first_commit(unit: Unit, commits: [Commit], branch: str) -> u64 fails { Problem } {
     if unit.since.is_empty() { return 0 }
     for i in 0..commits.len() {
         if commits[i].hash.starts_with(unit.since) { return i }
     }
-    fail about(unit, "`since` in birgus.toml is ${unit.since}, which isn't a commit on main")
+    fail about(unit, "`since` in birgus.toml is ${unit.since}, which isn't a commit on ${branch}")
 }
 
 /// The first commit after a release. The hidden comment knows it best, because a commit can land while the release pull
 /// request is open. Older entries don't have one, so there it's the commit after the tag.
-priv fn start_after(done: Done, headings: [Heading], positions: Map<str, u64>, unit: Unit) -> u64 fails { Problem } {
+priv fn start_after(done: Done, headings: [Heading], positions: Map<str, u64>, unit: Unit, branch: str) -> u64 fails { Problem } {
     for heading in headings {
         if heading.version != done.version || heading.read.is_empty() { continue }
         let .Some(at) = positions.lookup(heading.read) else {
-            fail about(unit, "the changelog says that ${done.version} has everything up to ${heading.read}, which isn't a commit on main")
+            fail about(unit, "the changelog says that ${done.version} has everything up to ${heading.read}, which isn't a commit on ${branch}")
         }
         return at + 1
     }

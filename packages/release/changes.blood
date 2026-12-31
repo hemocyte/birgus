@@ -1,7 +1,7 @@
 /// What commits mean for a package: the lines of its changelog, and how far its version moves.
 namespace release
 
-/// A commit on `main`, which is one pull request.
+/// A commit on `main` or a release branch, which is one pull request.
 pub struct Commit {
     pub hash: str
     /// The first line of the message.
@@ -28,6 +28,8 @@ pub const DEPENDENCIES: str = "Dependencies"
 pub struct Item {
     /// The title of its section.
     pub section: str
+    /// How far it moves the version.
+    pub step: Step
     pub scope: str
     pub text: str
     pub number: str
@@ -93,16 +95,33 @@ pub fn place_notes(config: Config, commits: [Commit], notes: [Note]) -> Vec<Plac
 
 /// Whether a commit counts for a package: it changed one of its files, or added a note for it.
 pub fn counts_for(config: Config, package: u64, commit: Commit) -> bool {
-    let unit = config.packages[package]
-    for path in commit.files {
-        if any_matches(unit.paths, path) { return true }
-    }
-    if !config.named { return false }
-    let folder = "${NOTES}${unit.name}/"
-    for path in commit.added {
-        if path.starts_with(folder) && path.ends_with(".md") { return true }
+    for at in parts_of(config, package) {
+        let unit = config.packages[at]
+        for path in commit.files {
+            if any_matches(unit.paths, path) { return true }
+        }
+        if !config.named { return false }
+        let folder = "${NOTES}${unit.name}/"
+        for path in commit.added {
+            if path.starts_with(folder) && path.ends_with(".md") { return true }
+        }
     }
     false
+}
+
+/// The packages whose files and notes count for a package. On a release branch these are also the ones that it contains,
+/// because nothing else releases them from there.
+pub fn parts_of(config: Config, package: u64) -> Vec<u64> {
+    let out: Vec<u64> = [package]
+    if config.branch.series.is_none() { return out }
+    let i: u64 = 0
+    while i < out.len() {
+        for name in config.packages[out[i]].depends {
+            if find_unit(config, name) is .Some(at) && !out.contains(at) { out.push(at) }
+        }
+        i = i + 1
+    }
+    out
 }
 
 /// A pull request, as one package sees it.
@@ -121,6 +140,7 @@ priv struct Pull {
 
 /// Reads the commits from `from` on that count for a package.
 pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [PlacedNote], from: u64) -> Changes {
+    let parts = parts_of(config, package)
     let pulls: Vec<Pull> = []
     let unread: Vec<Unread> = []
     for i in from..commits.len() {
@@ -133,7 +153,7 @@ pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [Pla
         let own = false
         let found = false
         for note in notes {
-            if note.commit != .Some(i) || note.only is .Some(only) && only != package { continue }
+            if note.commit != .Some(i) || note.only is .Some(only) && !parts.contains(only) { continue }
             if !note.body.is_empty() { texts.push(note.body.clone()) }
             if note.title is .Some(better) && (!found || !own && note.only.is_some()) {
                 title = .Some(better.clone())
@@ -162,9 +182,11 @@ pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [Pla
         // A revert of something in the same list leaves no trace, and neither does what it reverts.
         if !pull.counts || pull.reverts.is_some() { continue }
         let .Some(section) = section_of(config.types, pull.title) else { continue }
-        step = step.larger(pull.title.step(config.types))
+        let own_step = pull.title.step(config.types)
+        step = step.larger(own_step)
         items.push(Item {
             section,
+            step: own_step,
             scope: scope_of(config.types, pull.title),
             text: describe(config.types, pull.title),
             number: pull.number.clone(),

@@ -19,7 +19,7 @@ priv struct HubHead {
 @derive(std.Json)
 priv struct HubRepository { full_name: str }
 
-/// Opens, updates and closes release pull requests, so that they match `main`.
+/// Opens, updates and closes release pull requests, so that they match the branch that's checked out.
 priv fn make_pulls(folder: str, mut lines: Vec<Line>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
     let loaded = load(folder, .Head)?
     let repository = find_repository(loaded)?
@@ -30,13 +30,13 @@ priv fn make_pulls(folder: str, mut lines: Vec<Line>) needs { std.sys.Process, s
         // For example because the branch is gone, after somebody merged its pull request a moment ago.
         if is_tip(loaded, repository)? { fail release.Problem { text: problem.text.clone() } }
     }
-    lines.push(Line { text: "There's a newer commit on main, so its own run updates the release pull requests." })
+    lines.push(Line { text: "There's a newer commit on ${loaded.config.branch.name}, so its own run updates the release pull requests." })
 }
 
 priv fn update_pulls(loaded: Loaded, repository: str, mut lines: Vec<Line>) needs { std.sys.Process } fails { release.Problem } {
     let config = loaded.config
     let plan = release.make_plan(config, loaded.repository)?
-    let open = [pull.clone() for pull in list<HubPull>("repos/${repository}/pulls?state=open&base=main&per_page=100")? if is_release_branch(pull, repository)]
+    let open = [pull.clone() for pull in list<HubPull>("repos/${repository}/pulls?state=open&base=${config.branch.name}&per_page=100")? if is_release_branch(pull, repository)]
     let wanted: Vec<str> = []
     for packages in release.pull_requests(config, plan) {
         let branch = release.release_branch(config, packages[0])
@@ -56,7 +56,7 @@ priv fn update_pulls(loaded: Loaded, repository: str, mut lines: Vec<Line>) need
             if !same { let _ = change("PATCH", "repos/${repository}/pulls/${pull.number}", "{${fields}}")? }
             lines.push(Line { text: "${if same && !is_new { "Nothing changes in" } else { "Updated" }} #${pull.number}: ${title}" })
         } else {
-            let answer = change("POST", "repos/${repository}/pulls", "{${fields},\"head\":${quoted(branch)},\"base\":\"main\"}")?
+            let answer = change("POST", "repos/${repository}/pulls", "{${fields},\"head\":${quoted(branch)},\"base\":${quoted(config.branch.name)}}")?
             lines.push(Line { text: "Opened #${read_json<HubPull>(answer)?.number}: ${title}" })
         }
     }
@@ -82,7 +82,7 @@ priv fn is_release_branch(pull: HubPull, repository: str) -> bool {
     std.text.eq_ignore_ascii_case(full_name, repository) && pull.head.r#ref.starts_with(release.RELEASE_BRANCH)
 }
 
-/// Puts the changes in one commit on top of `main`, and points the branch to it. Leaves a branch that has the same
+/// Puts the changes in one commit on top of the one that's checked out, and points the branch to it. Leaves a branch that has the same
 /// changes already, and says whether it did something.
 priv fn update_branch(loaded: Loaded, repository: str, branch: str, title: str, changes: [release.Change]) -> bool needs { std.sys.Process } fails { release.Problem } {
     let root = loaded.root
@@ -113,7 +113,7 @@ priv fn find_blob(root: str, commit: str, path: str) -> (str, str) needs { std.s
     if parts.len() < 3 { ("", "") } else { (parts[0].clone(), parts[2].clone()) }
 }
 
-/// Whether a branch makes exactly these changes, and `main` still has the same files under them. Dates and hidden
+/// Whether a branch makes exactly these changes, and the commit that's checked out still has the same files under them. Dates and hidden
 /// comments don't count, so that a commit without a line in the changelog doesn't start CI again.
 priv fn has_changes(root: str, branch: str, changes: [release.Change]) -> bool needs { std.sys.Process } fails { release.Problem } {
     // Somebody can push to the branch after the checkout.

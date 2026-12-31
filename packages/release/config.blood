@@ -11,6 +11,8 @@ pub struct Config {
     pub types: Vec<CommitType> = built_in_types()
     /// In the order of the file.
     pub packages: Vec<Unit> = []
+    /// The branch that it's for, which isn't in the file.
+    pub branch: Branch = Branch {}
 }
 
 /// A package: what gets a version, a tag and a changelog together.

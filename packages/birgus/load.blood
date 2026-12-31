@@ -33,6 +33,7 @@ priv fn load(folder: str, from: Source) -> Loaded needs { std.sys.Process, std.s
     }
     let .Some(text) = read_from(root, release.CONFIG, from)? else { fail release.Problem { text: "there's no birgus.toml in ${root}" } }
     let config = release.read_config(text)?
+    config.branch = release.read_branch(config, read_branch_name(root)?)?
     let history = read_history(root, "HEAD")?
     let files = Map.new<str, str>()
     for path in release.files_to_read(config, paths) {

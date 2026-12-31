@@ -342,6 +342,22 @@ Step 2 answered these in `hemocyte/birgus-test`, because they can't be tested lo
 - **Does GitHub sign the release commit, and does it start CI?** Yes, both.
 - **Can the action verify its program with a read-only token?** Yes. A job with only `contents: read` downloaded Limulus 0.1.3 with the script of the action, and checked its attestation. The workflows of Birgus itself use the action without `program`, so they try this on every pull request.
 
+## Planned
+
+This isn't built yet, and no step above needs it.
+
+**A warning for a workspace dependency that `paths` misses.** Say that `pkg/public` uses the private package `pkg/internal` in a pnpm workspace, and `paths` has only `pkg/public/**`. Then a `fix` in `pkg/internal` changes what `pkg/public` publishes, but never releases it. `birgus check` will warn about that, without failing:
+
+- For each package in `birgus.toml`, it reads every `package.json` that counts for the package. So it also finds what an internal package uses, once that one is in `paths`.
+- It looks for versions that start with `workspace:`, in `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies`. A private package that gets bundled is usually in `devDependencies`.
+- It finds the folder of a dependency by the `name` in the other `package.json` files of the repository. So it doesn't have to read `pnpm-workspace.yaml`.
+- It warns if no file in that folder counts for the package, or for a package in its `depends`. The warning names the folder, and both ways to solve it: add the folder to `paths`, or its package to `depends`.
+- A pattern with `!` that matches the dependency's `package.json` turns the warning off. That's for a dependency that isn't in what you publish, such as shared settings for a linter: `"!pkg/eslint-config/**"`.
+
+It only warns, and never adds a folder to `paths` by itself, because `package.json` doesn't say what ends up in the published files. It can't see an import of a package that `package.json` doesn't list, or a workspace of npm, which has no `workspace:`.
+
+Done when tests cover each of these rules, and a pull request in `hemocyte/birgus-test` has shown the warning.
+
 ## Size and time
 
 | Part | Lines |

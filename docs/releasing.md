@@ -1,9 +1,8 @@
 # Releases
 
 1. Merge pull requests. Each becomes one commit on `main`, with the title of the pull request as its message.
-2. [release-please](https://github.com/googleapis/release-please) keeps a pull request open with the next
-   version, the changelog, and the version in every file that has one. `feat`, `fix` and `perf` commits and
-   breaking changes lead to a release, and others wait for the next one.
+2. Birgus keeps a pull request open with the next version, the changelog, and the version in every file that has
+   one. `feat`, `fix` and `perf` commits and breaking changes lead to a release, and others wait for the next one.
 3. Merge that pull request when you want to release.
 4. The workflow [release.yml](../.github/workflows/release.yml) makes the tag and a draft release. It builds and
    tests the program on each platform, adds the archives, `SHA256SUMS` and attestations, and publishes.
@@ -11,7 +10,15 @@
 Nothing can change in a release after it's published, and nobody can move or delete its tag.
 
 The workflow needs a GitHub App, which [hemocyte/.github](https://github.com/hemocyte/.github/blob/main/docs/releasing.md)
-explains. Without one it does nothing.
+explains. Without one it does nothing. The App for Birgus can write contents and pull requests, and
+doesn't need issues.
+
+`build/birgus preview` shows the next release on your own computer, after `scripts/build`.
+
+## Which Birgus makes the release
+
+Each version is released by the one before it, which [release.yml](../.github/workflows/release.yml) names by its
+commit. 0.1.0 has none before it, so for that one the workflow builds Birgus from `main` first.
 
 ## When a job fails
 
@@ -20,9 +27,10 @@ explains. Without one it does nothing.
   up to five times.
 - **After the tag exists, and the code is fine**, open the run and choose "Re-run failed jobs".
 - **After the tag exists, and the code is wrong**, delete the draft release and fix it in a pull request. The
-  fix gets the next patch version, because the tag has to stay.
+  fix gets the next patch version, because the tag has to stay. Don't start the old run again after you deleted
+  the draft, and don't start the workflow by hand either. Both make the draft again.
 
 ## Where the version is
 
-`scripts/check-version` looks at every place. release-please finds them by the comment `x-release-please-version`,
-or in the README by the comments around a block. It changes every version number in such a block.
+[birgus.toml](../birgus.toml) names every place. `birgus check` looks at them in each pull request, and
+`scripts/check-version` before each build. The README keeps the last stable version during a prerelease.

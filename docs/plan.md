@@ -321,7 +321,7 @@ No repository needs `since`, because all but the template have a release. A proj
 
 1. **Everything without GitHub.** Configuration, versions, prereleases, changelogs, file edits, `preview` and `check`. Done when the replay of all eight old releases gives the same versions and version lines, and the same entries: section, text, pull request and commit. Links may differ, because the repositories have moved. The replay adds a `birgus.toml`, which the old commits don't have. The old releases have one package and no prereleases, so those get their own test repositories.
 2. **GitHub, in a test repository.** It has to be public, because GitHub limits attestations and tag rules in private ones. This covers the release pull request, tags, drafts and reruns. Done when every row in the table of failures has been tried, with two packages and one prerelease, and with both values of `pull_requests`.
-3. **Birgus releases itself.** The repository starts from the template, which releases with release-please. Its release workflow stays off until Birgus can do it. The first version is built from source. After that, each version is released by the one before it.
+3. **Birgus releases itself.** The repository starts from the template, which releases with release-please. Its release workflow stays off until Birgus can do it. The first version is built from source. After that, each version is released by the one before it. This takes three pull requests: `ci.yml` checks with Birgus, `release.yml` releases with it, and after 0.1.0 both use the released action, without `program`. Done when a run on `main` has used the released action.
 4. **The other repositories switch**, one pull request each: `.github` for its own releases, then Limulus, Pagurus, Vein and the template. At the end, one more pull request removes the old actions from `.github`.
 
 Step 2 answered these in `hemocyte/birgus-test`, because they can't be tested locally:
@@ -349,5 +349,5 @@ For comparison, release-please has about 20,700 lines without tests.
 ## What the maintainer does
 
 - **Before step 2:** make a release App for a public test repository. The repository can be deleted afterwards.
-- **Before step 3:** make the release App for `hemocyte/birgus`, with its policy.
+- **In step 3:** make the release App for `hemocyte/birgus`, with its policy. Set `RELEASE_APP_CLIENT_ID` only after `release.yml` uses Birgus, because that switches the workflow on. Then merge the release pull request.
 - **In every step:** merge the pull requests, and approve new settings.

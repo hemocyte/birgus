@@ -76,7 +76,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: hemocyte/birgus@<commit> # v0.2.0
+      - uses: hemocyte/birgus@<commit> # v0.2.1
         with:
           command: check
 ```
@@ -84,7 +84,7 @@ jobs:
 Replace each `<commit>` with the full commit of a release. This prints the one of Birgus:
 
 ```sh
-gh api repos/hemocyte/birgus/commits/v0.2.0 --jq .sha
+gh api repos/hemocyte/birgus/commits/v0.2.1 --jq .sha
 ```
 
 [Checks](checks.md) has everything that can make it fail. If you only want to check titles, leave out
@@ -136,7 +136,7 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - uses: hemocyte/birgus@<commit> # v0.2.0
+      - uses: hemocyte/birgus@<commit> # v0.2.1
         id: birgus
         with:
           command: release

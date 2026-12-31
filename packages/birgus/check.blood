@@ -2,19 +2,71 @@
 namespace birgus
 
 /// Checks the repository that a folder is in. In a workflow, the environment has the details of the pull request.
-priv fn check(folder: str) -> Vec<release.Finding> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let out: Vec<release.Finding> = []
+priv fn check(folder: str) -> Vec<Line> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let out: Vec<Line> = []
     let title = std.sys.Env.var("BIRGUS_TITLE")
+    let only_title = (try has_config(folder)) is .Ok(false)
+    // The action always sets the title, also when there's no pull request.
+    if only_title && title == .Some("") { title = .None }
     if title is .Some(text) {
-        if release.check_title(text) is .Some(problem) { out.push(release.Finding { text: problem.text.clone(), warning: false }) }
-    } else if (std.sys.Env.var("GITHUB_EVENT_NAME") ?? "").starts_with("pull_request") {
-        out.push(release.Finding { text: "BIRGUS_TITLE has to be the title of the pull request", warning: false })
+        if release.check_title(text) is .Some(problem) { out.push(Line { text: problem.text.clone(), kind: .Error }) }
+    } else if in_pull_request() {
+        out.push(Line { text: "BIRGUS_TITLE has to be the title of the pull request", kind: .Error })
     }
-    let found: Vec<release.Finding> = try { release.check_proposal(read_proposal(folder, title)?)? } catch {
-        release.Problem { text } => [release.Finding { text: text.clone(), warning: false }]
+    let found: Vec<Line> = try {
+        if only_title {
+            check_without_config(folder, title.is_some())?
+        } else {
+            let findings = release.check_proposal(read_proposal(folder, title)?)?
+            [Line { text: finding.text.clone(), kind: if finding.warning { .Warning } else { .Error } } for finding in findings]
+        }
+    } catch {
+        release.Problem { text } => [Line { text: text.clone(), kind: .Error }]
     }
-    for finding in found { out.push(finding.clone()) }
+    for line in found { out.push(line.clone()) }
+    if out.is_empty() { out.push(Line { text: "ok" }) }
     out
+}
+
+priv fn in_pull_request() -> bool needs { std.sys.Env } { (std.sys.Env.var("GITHUB_EVENT_NAME") ?? "").starts_with("pull_request") }
+
+priv fn has_config(folder: str) -> bool needs { std.sys.Process, std.sys.Fs } fails { release.Problem } {
+    read_from(find_root(folder)?, release.CONFIG, .Folder)?.is_some()
+}
+
+/// What there is to say without a `birgus.toml`, apart from the title itself.
+priv fn check_without_config(folder: str, has_title: bool) -> Vec<Line> needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
+    let root = find_root(folder)?
+    let out: Vec<Line> = []
+    // The title needs no history, so a checkout without the base branch is fine.
+    let base = (try find_base(root)).ok()
+    if base is .Some(at) && read_old(root, at, release.CONFIG)? is .Some(old) {
+        out.push(if has_releases(root, at, old)? {
+            Line { text: "this removes or renames birgus.toml, but the repository has releases. Put the file back, or take Birgus out of the workflows in the same pull request", kind: .Error }
+        } else {
+            Line { text: "this removes or renames birgus.toml, so Birgus only checks titles from now on", kind: .Warning }
+        })
+    }
+    if has_title {
+        let unsure = if base.is_none() { ". This checkout doesn't have the base branch, so Birgus can't see whether the file was there before" } else { "" }
+        out.push(Line { text: "only checked the title, because there's no birgus.toml${unsure}" })
+    } else if !in_pull_request() {
+        out.push(Line { text: "there's nothing to check, because there's no birgus.toml in ${root} and no title in BIRGUS_TITLE", kind: .Error })
+    }
+    out
+}
+
+/// Whether a package of an old configuration has a tag, or a version in its changelog that still waits for one.
+priv fn has_releases(root: str, base: str, old: str) -> bool needs { std.sys.Process } fails { release.Problem } {
+    let .Ok(config) = try release.read_config(old) else { return false }
+    let tags = read_tags(root)?
+    for unit in config.packages {
+        for tag in tags {
+            if unit.version_of(tag.name).is_some() { return true }
+        }
+        if read_old(root, base, unit.changelog)? is .Some(text) && !release.read_headings(text).is_empty() { return true }
+    }
+    false
 }
 
 priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {

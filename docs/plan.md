@@ -87,7 +87,7 @@ A misspelled key is an error.
 
 | Command | What it does | Runs on |
 | --- | --- | --- |
-| `birgus check` | Checks the title, the configuration and the versions in the files | every pull request |
+| `birgus check` | Checks the title, the configuration and the versions in the files. Without a `birgus.toml`, only the title | every pull request |
 | `birgus preview` | Prints the next versions and changelogs, and changes nothing | your computer |
 | `birgus release` | Makes missing tags and releases | every push to `main` |
 | `birgus pr` | Opens, updates or closes the release pull requests | every push to `main`, after `release` |
@@ -114,6 +114,13 @@ Just after a release pull request is merged, its version has no tag yet. That's 
 It warns, without failing, when a `feat`, `fix`, `perf` or breaking change touches no package, because that change would never be released. It also warns when a note of the pull request won't be under any entry.
 
 It looks at the pull request as the one commit that it becomes: everything that's different since the branches split. The action gives it the rest in environment variables: `BIRGUS_TITLE` has the title, and `BIRGUS_HEAD_REPOSITORY` the repository that the branch is in. GitHub sets the others itself. On your own computer there's no title, so it checks everything else.
+
+**Without a `birgus.toml`**, it checks the title with the same rules and nothing else, and says so. That's for a repository without releases. The other commands still need the file. Without a title either, there's nothing to check, and it ends with status 1.
+
+A pull request can also remove or rename the file. Birgus looks for it on the base branch, at the commit where the branches split:
+
+- If the repository has releases, the check fails. Otherwise nobody would notice that the versions aren't checked any more, until `birgus release` fails on `main`. A package has releases if there's a tag of it, or a version in its changelog. To stop using Birgus, take it out of the workflows in the same pull request.
+- If it has none, or Birgus can't read the old file, the check passes with a warning. Such a repository may only have had the file for its titles.
 
 It only counts a pull request as the release pull request if the branch is `birgus/release`, or `birgus/release-cli` for a separate one, in the same repository. A fork can't pass by using that name.
 
@@ -258,6 +265,8 @@ One action in `hemocyte/birgus` covers everything. For pull requests:
   with: { command: check }
 ```
 
+A repository without a `birgus.toml` doesn't need `fetch-depth: 0`, because the title needs no history. It does need the checkout, so that Birgus can see that there's no file. Without the history, Birgus can't see whether the pull request removed the file, and says that too. A repository with a `birgus.toml` always needs `fetch-depth: 0`, and the check fails without it. So a pull request only gets past the check for a removed file if it also changes the workflow.
+
 And on `main`, with the App's token as today:
 
 ```yaml
@@ -312,7 +321,7 @@ Limulus, Pagurus, Vein and the template all use `check-title` and `release-pleas
 No repository needs `since`, because all but the template have a release. A project made from the template starts with one commit.
 
 **`hemocyte.github.io`**
-- Use Birgus in the `title` job of `ci.yml`. It needs a `birgus.toml` for that, with only a comment. Nothing there runs `birgus release`.
+- Use Birgus in the `title` job of `ci.yml`. It has a `birgus.toml` with only a comment, because Birgus 0.1.0 needs one. With a later version it can remove that file, and `fetch-depth: 0` after that. Nothing there runs `birgus release`.
 
 **`hemocyte/.github`**
 - Give it its own `birgus.toml`, and use Birgus in its `release.yml` and in the `title` job of `ci.yml`. The tests for titles move to Birgus.

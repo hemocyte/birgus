@@ -231,7 +231,7 @@ Starting from 1.2.3:
 - A prerelease lists what's new since the previous one. The stable release lists everything since the last stable one.
 - Changing the stage, or removing it after a prerelease, is enough for a release without new commits. Adding one right after a stable release isn't.
 - Birgus refuses a version that isn't higher than the last one, such as going from `rc` back to `beta` for the same number.
-- GitHub marks them as prereleases, and never as "Latest".
+- GitHub marks them as prereleases, and never as "Latest". A stable release is the latest only if no higher stable version has a release, also as a draft.
 
 **The limit:** Birgus only releases from `main`. While a package is in beta, you can't also release a stable fix for it. That needs release branches, which can come later.
 

@@ -23,8 +23,15 @@ pub fn release_name(unit: Unit, version: Version) -> str {
     if unit.name.is_empty() { unit.tag_of(version) } else { "${unit.name} ${version}" }
 }
 
-/// Whether GitHub shows a release as "Latest".
-pub fn is_latest(unit: Unit, version: Version) -> bool { version.is_stable() && (unit.name.is_empty() || unit.latest) }
+/// Whether GitHub shows a release as "Latest". `tags` has the ones of all releases, because a patch of an old version
+/// doesn't take that over from a higher one.
+pub fn is_latest(unit: Unit, version: Version, tags: [str]) -> bool {
+    if !version.is_stable() || !unit.name.is_empty() && !unit.latest { return false }
+    for tag in tags {
+        if unit.version_of(tag) is .Some(other) && other.is_stable() && other.is_higher(version) { return false }
+    }
+    true
+}
 
 priv const RUN: str = "<!-- birgus-run: "
 

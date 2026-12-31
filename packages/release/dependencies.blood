@@ -159,8 +159,8 @@ priv fn describe_missed(config: Config, package: u64, manifest: Manifest, depend
     let other = ", or make it a package and add that to `depends`"
     for i in 0..config.packages.len() {
         if !any_covers(config, [i], files) { continue }
-        // Birgus rejects packages that depend on each other.
-        if parts_of(config, i).contains(package) {
+        // Birgus rejects packages that depend on each other, and a stable one that depends on one in prerelease.
+        if parts_of(config, i).contains(package) || unit.stage.is_empty() && !config.packages[i].stage.is_empty() {
             other = ""
             continue
         }

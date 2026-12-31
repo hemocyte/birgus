@@ -97,6 +97,13 @@ test "it never suggests a circle" {
     assert said.starts_with("core/package.json uses `cli` from cli, ") && said.contains("Add `cli/**` to its `paths`. If core ")
 }
 
+test "it only suggests a prerelease to another one" {
+    let files = [manifest("app", ["core"]), manifest("core", [])]
+    let core = "${unit("core", "")}prerelease = 'beta'\n"
+    assert missed("${core}${unit("app", "")}", files)?.contains("Add `core/**` to its `paths`. If app ")
+    assert missed("${core}${unit("app", "")}prerelease = 'beta'\n", files)?.contains(", or `core` to `depends`. ")
+}
+
 test "a repository with one version has no depends" {
     let files = [manifest("a", ["b"]), manifest("b", [])]
     assert missed("", files)? == ""

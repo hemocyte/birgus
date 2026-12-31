@@ -38,6 +38,19 @@ jobs:
           cache: 'true'
       - run: scripts/check
 
+  # The part of AGENTS.md that all repositories of Hemocyte share, and the skills in .claude/skills.
+  shared:
+    name: Shared rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hemocyte/.github/actions/check-shared@7ef1b68d1742de29bf79fed9a0d880d54ba91c9c # v0.4.0
+
   # Checks the title, which becomes the commit on main, and birgus.toml with the versions in the files.
   # This is the Birgus that would make the next release, and not the one in the pull request.
   birgus:
@@ -61,7 +74,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [check, birgus]
+    needs: [check, shared, birgus]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -78,5 +91,6 @@ jobs:
             if [ "$result" != "$wanted" ]; then status=1; fi
           }
           expect check true
+          expect shared true
           expect birgus "$PULL_REQUEST"
           exit "$status"

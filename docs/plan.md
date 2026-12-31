@@ -11,7 +11,7 @@ Birgus is a release tool written in Blood, with an MIT license. It checks pull r
 - With several packages, a repository chooses between a single release pull request and a separate one for each package.
 - It replaces `check-title`, `release-please` and `find-draft` in `hemocyte/.github`.
 - The format of `birgus.toml` below, with `pull_requests = "single"` as the default.
-- A repository can add types for titles and change the built-in ones, in one `[types]` table for all its packages. The order of the sections in the changelog is fixed.
+- A repository can add types for titles, and change or turn off the built-in ones, in one `[types]` table for all its packages. The order of the sections in the changelog is fixed.
 - Birgus releases only from `main`. A package in beta gets no stable releases until its stage is removed, because release branches also need new rules and rights on GitHub.
 - The first repository to use it is Birgus itself, after a replay of the eight old Limulus and Pagurus releases.
 
@@ -77,7 +77,7 @@ version_of = "core"   # the version of core that cli needs
 | `tag` | How the tag looks | `v{version}`, or `{name}-v{version}` with several |
 | `depends` | Packages in the same repository that this one contains | none |
 | `prerelease` | The stage, such as `"beta"` | none |
-| `types` | [Types for titles](#types-for-titles) that the repository adds or changes | none |
+| `types` | [Types for titles](#types-for-titles) that the repository adds, changes or turns off | none |
 | `latest` | With several packages, the one that GitHub shows as "Latest" | none |
 | `next` | Force the next version once, such as `"1.0.0"`. The release pull request removes the line | none |
 | `since` | The commit to start from, for a repository without a tag | the first commit |
@@ -112,7 +112,7 @@ Birgus only replaces a whole version. The text around it can make it a range, bu
 
 ### Types for titles
 
-A title starts with a type. There are eleven built-in ones: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert` and `style`. `[types]` adds others and changes these:
+A title starts with a type. There are eleven built-in ones: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert` and `style`. `[types]` adds others, and changes these or turns them off:
 
 ```toml
 [types]
@@ -121,6 +121,7 @@ docs = { release = "patch", section = "Documentation" }  # `docs` makes a releas
 refactor = { section = "Internal" }                      # listed, but no release on its own
 feat = { section = "New" }                               # another title for its section
 wip = {}                                                 # allowed in titles, and nothing else
+style = false                                            # not allowed in new titles
 ```
 
 | Key | Meaning | Default for a new type |
@@ -132,7 +133,9 @@ A built-in type keeps what you leave out, and the types that aren't in the table
 
 A type with a section and without a release waits for the next release and is listed there.
 
-`chore` and `revert` can't be changed. Birgus calls its own pull requests `chore: release 0.2.0`, so if `chore` made a release, each release would cause another one. `revert` has [rules of its own](#from-commits-to-versions).
+`false` turns off a built-in type. `birgus check` then refuses it in the title of a pull request, and in a title in a note. Titles that are on `main` already still count with the built-in meaning, so no change disappears from the changelog. Such a change can still be reverted.
+
+`chore` and `revert` can't be changed or turned off. Birgus calls its own pull requests `chore: release 0.2.0`, so if `chore` made a release, each release would cause another one. `revert` has [rules of its own](#from-commits-to-versions).
 
 Birgus reads every title that isn't in a stable release yet with the types of the commit that it runs on. So two runs on the same commit give the same changelog. When you add a type, earlier titles with it count too. When you remove one, the release pull request lists its titles under "Titles that Birgus can't read". A note that starts with such a title has no title any more, so that line becomes a part of its text. Entries of earlier releases don't change.
 
@@ -155,7 +158,7 @@ Birgus 0.1.0 doesn't know `[types]`, so update Birgus in your workflows first.
 
 `birgus check` replaces `check-title` with the same rules: one of the eleven types, an optional scope, `!` for a breaking change, and one space after the colon. All 15 titles in the current test must give the same answer. That includes what counts as a letter or a space in Python, which `check-title` is written in.
 
-With `[types]`, the types of the pull request count, so one pull request can add a type and use it. The message for a wrong title lists them. If `birgus.toml` has a mistake, Birgus only reports that and not the title.
+With `[types]`, the types of the pull request count, so one pull request can add a type and use it. The message for a wrong title lists the ones that are allowed. If `birgus.toml` has a mistake, Birgus only reports that and not the title.
 
 It also fails when:
 
@@ -163,6 +166,7 @@ It also fails when:
 - a text with `version_of` has no version that the dependency has released
 - a pull request changes the top version in a changelog, unless it's the release pull request for that package
 - a note names a package that doesn't exist, or two notes have a title for the same package
+- a note has a title with a type that's turned off
 - `paths` has a pattern that matches no file
 - Birgus would refuse the next version, for example because `next` isn't higher than the last one
 - it adds `birgus.toml` or a package while the changelog's top version has no tag, because Birgus would release that version. The same goes for a change of `tag` or `changelog`

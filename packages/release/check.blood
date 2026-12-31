@@ -36,9 +36,13 @@ pub fn release_branch(config: Config, package: u64) -> str {
 
 /// Checks a title, and says what's wrong with it.
 pub fn check_title(types: [CommitType], title: str) -> Option<Problem> {
-    if read_title(types, title).is_some() { return .None }
+    let names = std.text.join([one.name.clone() for one in types if one.allowed], ", ")
+    if read_title(types, title) is .Some(read) {
+        if is_allowed(types, read.kind) { return .None }
+        return .Some(Problem { text: "the title `${title}` has the type `${read.kind}`, which birgus.toml turns off. Use one of these: ${names}" })
+    }
     .Some(Problem {
-        text: "the title `${title}` isn't a conventional commit. It has to start with one of these, then a colon and one space: ${std.text.join([one.name.clone() for one in types], ", ")}. For example `fix: accept long paths`, or `feat(cli)!: drop the old format` for a breaking change",
+        text: "the title `${title}` isn't a conventional commit. It has to start with one of these, then a colon and one space: ${names}. For example `${example_type(types, "fix")}: accept long paths`, or `${example_type(types, "feat")}(cli)!: drop the old format` for a breaking change",
     })
 }
 
@@ -76,7 +80,10 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
 
     let placed = place_notes(config, repository.commits, repository.notes)?
     for i in 0..placed.len() {
-        if placed[i].title.is_none() { continue }
+        let .Some(title) = placed[i].title else { continue }
+        if !is_allowed(config.types, title.kind) && (placed[i].commit is .None || placed[i].commit == .Some(head)) {
+            out.push(failure("${placed[i].path} has a title with the type `${title.kind}`, which birgus.toml turns off"))
+        }
         for j in 0..i {
             if placed[j].title.is_none() || placed[j].only != placed[i].only || placed[j].commit != placed[i].commit { continue }
             if placed[i].commit is .Some(at) && at != head { continue }

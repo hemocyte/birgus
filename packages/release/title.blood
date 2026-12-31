@@ -9,9 +9,11 @@ pub struct CommitType {
     pub step: Step = .Stay
     /// The title of its section in the changelog, or empty if it isn't listed.
     pub section: str = ""
+    /// Whether new titles can have it. The ones on `main` count either way.
+    pub allowed: bool = true
 }
 
-/// The types that every repository has.
+/// The types that every repository starts with.
 pub fn built_in_types() -> Vec<CommitType> {
     let out = [
         CommitType { name: "feat", step: .Minor, section: "Features" },
@@ -27,6 +29,17 @@ pub fn find_type(types: [CommitType], name: str) -> Option<CommitType> {
         if one.name == name { return .Some(one.clone()) }
     }
     .None
+}
+
+pub fn is_allowed(types: [CommitType], name: str) -> bool { find_type(types, name) is .Some(found) && found.allowed }
+
+/// The type for an example in a message: the wanted one, or another that's listed if the repository turned it off.
+pub fn example_type(types: [CommitType], wanted: str) -> str {
+    if is_allowed(types, wanted) { return wanted.clone() }
+    for one in types {
+        if one.allowed && !one.section.is_empty() { return one.name.clone() }
+    }
+    "chore"
 }
 
 @derive(Eq, Show)

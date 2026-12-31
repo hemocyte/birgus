@@ -18,7 +18,8 @@ doesn't need issues.
 ## Which Birgus makes the release
 
 Each version is released by the one before it, which [release.yml](../.github/workflows/release.yml) names by its
-commit. 0.1.0 has none before it, so for that one the workflow builds Birgus from `main` first.
+commit. Dependabot updates that commit after a release. 0.1.0 had none before it, so the workflow built Birgus from
+`main` for that one.
 
 ## When a job fails
 

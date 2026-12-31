@@ -19,32 +19,12 @@ defaults:
     shell: bash
 
 jobs:
-  # Birgus has no release yet, so this builds the one that makes the first. It can't get the App's token.
-  program:
-    name: Build Birgus
-    # The variable is there once the GitHub App is.
-    if: github.ref == 'refs/heads/main' && vars.RELEASE_APP_CLIENT_ID != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Without a cache, which another run could have filled.
-      - uses: hemocyte/.github/actions/setup-blood@a4e21d9310dcd256d2c93462d1ff80624b07d4cf # v0.1.0
-      - run: scripts/build
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: birgus
-          path: build/birgus
-          if-no-files-found: error
-
-  # The only job with the App's token. It runs only Birgus.
+  # The only job with the App's token. It runs only the released Birgus, and the action checks
+  # where that comes from.
   birgus:
     name: Release pull request, tag and draft
-    needs: program
+    # The variable is there once the GitHub App is.
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # One at a time, and the others wait. The jobs after this one don't hold them up.
@@ -74,18 +54,12 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      # Outside the checkout, so that it can't be a file of the repository.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: birgus
-          path: ${{ runner.temp }}/program
-      - run: chmod +x "$RUNNER_TEMP/program/birgus"
-      - uses: hemocyte/birgus@f33b4fc170bb7ad405cc73c1ab867df7d67ab2b2 # not released yet
+      # The release before the next one. Dependabot updates it.
+      - uses: hemocyte/birgus@901329f09018b79c5fab6bb3f5433ad86eb44413 # v0.1.0
         id: birgus
         with:
           command: release
           token: ${{ steps.app.outputs.token }}
-          program: ${{ runner.temp }}/program/birgus
 
   # Nothing here uses a cache, which another run could have filled.
   build:

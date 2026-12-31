@@ -328,7 +328,7 @@ Step 2 answered these in `hemocyte/birgus-test`, because they can't be tested lo
 
 - **Can the App tag an older commit if a workflow file has changed since?** Yes, without the "Workflows" right. The App can also make the release and move the release branch, and the workflow's own token can publish. GitHub's documentation says that making a release can need that right. Birgus makes the tag first, and doesn't name a commit when it makes the release.
 - **Does GitHub sign the release commit, and does it start CI?** Yes, both.
-- **Can the action verify its program with a read-only token?** Yes. A job with only `contents: read` downloaded Limulus 0.1.3 with the script of the action, and checked its attestation. Birgus itself has no release yet, so step 3 has to try the action without `program`.
+- **Can the action verify its program with a read-only token?** Yes. A job with only `contents: read` downloaded Limulus 0.1.3 with the script of the action, and checked its attestation. The workflows of Birgus itself use the action without `program`, so they try this on every pull request.
 
 ## Size and time
 

@@ -14,6 +14,8 @@ pub struct Proposal {
     /// The files with a version in them, and every path in the repository.
     pub files: Map<str, str>
     pub paths: Vec<str>
+    /// The titles on `main`, for a pull request to a release branch. There are none if nobody knows them.
+    pub main_titles: Option<Vec<str>> = .None
     /// Whether the last commit has the title of a pull request.
     pub has_title: bool
     /// Its branch, or empty if it comes from a fork.
@@ -45,13 +47,15 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
     let repository = proposal.repository
     let head = repository.commits.len() - 1
     let known = repository.clone()
+    let here = Set.new<str>()
+    for commit in repository.commits { here.insert(commit.hash.clone()) }
     for package in 0..config.packages.len() {
         let unit = config.packages[package]
         for path in unit.paths {
             if !path.starts_with("!") && !any_path(path, proposal.paths) { out.push(failure("birgus.toml: no file matches `${path}`")) }
         }
         let headings = read_headings(repository.changelogs[package])
-        let released = [version.clone() for tag in repository.tags if unit.version_of(tag.name) is .Some(version)]
+        let released = [version.clone() for tag in repository.tags if here.contains(tag.commit) && unit.version_of(tag.name) is .Some(version)]
         let top: Option<Version> = if headings.is_empty() { .None } else { .Some(headings[0].version.clone()) }
         let is_tagged = top is .Some(version) && released.contains(version)
         if proposal.branch != release_branch(config, package) {
@@ -92,11 +96,22 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
 
     let commit = repository.commits[head]
     let counts = false
-    for package in 0..config.packages.len() {
+    for package in packages_here(config) {
         if counts_for(config, package, commit) { counts = true }
     }
     if !counts && read_title(config.types, commit.subject) is .Some(title) && section_of(config.types, title).is_some() {
-        out.push(Finding { text: "no package has the files that this changes, so `${commit.subject}` will never be released", warning: true })
+        let why = if config.branch.series.is_some() { "${config.branch.name} doesn't release" } else { "no package has" }
+        out.push(Finding { text: "${why} the files that this changes, so `${commit.subject}` will never be released", warning: true })
+    }
+    if proposal.main_titles is .Some(titles) && read_title(config.types, commit.subject) is .Some(title) && title.step(config.types) != .Stay && title.kind != "revert" {
+        let wanted = split_number(commit.subject).title
+        let is_there = false
+        for one in titles {
+            if split_number(one).title == wanted { is_there = true }
+        }
+        if !is_there {
+            out.push(Finding { text: "${MAIN} has no commit called `${wanted}`. If it has the same problem, merge the fix there first, and then cherry-pick it with the same title", warning: true })
+        }
     }
     let own = Repository {
         commits: repository.commits.clone(),

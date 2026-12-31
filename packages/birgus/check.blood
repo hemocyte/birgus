@@ -83,12 +83,16 @@ priv fn has_releases(root: str, base: str, old: str) -> bool needs { std.sys.Pro
 priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { release.Problem } {
     let root = find_root(folder)?
     let loaded = load(folder, .Folder)?
+    let config = loaded.config.clone()
+    config.branch = release.read_branch(config, base_name(root)?)?
     let base = find_base(root)?
     let commits = read_history(root, base)?.commits
     // A release from after the branches split has a tag too, but the files here don't have its version.
-    let known = Set.new<str>()
-    for commit in commits { known.insert(commit.hash.clone()) }
-    let tags = [tag.clone() for tag in loaded.repository.tags if known.contains(tag.commit)]
+    let newer = Set.new<str>()
+    if find_base_ref(root)? is .Some(name) {
+        for hash in git(root, ["rev-list", "${base}..${name}", "--"])?.split("\n") { newer.insert(hash.clone()) }
+    }
+    let tags = [tag.clone() for tag in loaded.repository.tags if !newer.contains(tag.commit)]
     let commit = read_difference(root, base)?
     if title is .Some(text) { commit.subject = text.clone() }
     commits.push(commit)
@@ -101,7 +105,8 @@ priv fn read_proposal(folder: str, title: Option<str>) -> release.Proposal needs
     }
     release.Proposal {
         repository: release.Repository { commits, tags, ..loaded.repository.clone() },
-        config: loaded.config.clone(),
+        main_titles: if config.branch.series.is_some() { read_main_titles(root)? } else { .None },
+        config,
         base_config,
         base_changelogs,
         files: loaded.files.clone(),
@@ -119,17 +124,38 @@ priv fn find_branch() -> str needs { std.sys.Env } {
     std.sys.Env.var("GITHUB_HEAD_REF") ?? ""
 }
 
-/// The commit on the branch that the pull request goes to.
-priv fn find_base(root: str) -> str needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
-    let wanted = std.sys.Env.var_non_empty("GITHUB_BASE_REF")
-    let names: Vec<str> = if wanted is .Some(name) { ["refs/remotes/origin/${name}"] } else { ["refs/remotes/origin/main", "refs/heads/main"] }
-    for name in names {
-        if git(root, ["for-each-ref", "--format=%(refname)", name.clone()])?.trim() == name {
-            return git(root, ["merge-base", "HEAD", name.clone()])?.trim().clone()
-        }
+/// The branch that the pull request goes to. On somebody's computer that's `main`, or the release branch that's
+/// checked out.
+priv fn base_name(root: str) -> str needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
+    if std.sys.Env.var_non_empty("GITHUB_BASE_REF") is .Some(name) { return name.clone() }
+    let here = read_branch_name(root)?
+    if here.starts_with(release.BRANCH_PREFIX) { here } else { release.MAIN.clone() }
+}
+
+/// What Git calls that branch. There's none in a repository without `main`.
+priv fn find_base_ref(root: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
+    let branch = base_name(root)?
+    if find_ref(root, "refs/remotes/origin/${branch}")? is .Some(name) { return .Some(name.clone()) }
+    if std.sys.Env.var_non_empty("GITHUB_BASE_REF").is_some() {
+        fail release.Problem { text: "there's no branch origin/${branch}. Use `fetch-depth: 0` for the checkout" }
     }
-    if wanted is .Some(name) { fail release.Problem { text: "there's no branch origin/${name}. Use `fetch-depth: 0` for the checkout" } }
-    git(root, ["rev-parse", "HEAD"])?.trim().clone()
+    find_ref(root, "refs/heads/${branch}")?
+}
+
+priv fn find_ref(root: str, name: str) -> Option<str> needs { std.sys.Process } fails { release.Problem } {
+    if git(root, ["for-each-ref", "--format=%(refname)", name.clone()])?.trim() == name { .Some(name.clone()) } else { .None }
+}
+
+/// The commit on that branch where the pull request starts.
+priv fn find_base(root: str) -> str needs { std.sys.Process, std.sys.Env } fails { release.Problem } {
+    let args: Vec<str> = if find_base_ref(root)? is .Some(name) { ["merge-base", "HEAD", name.clone()] } else { ["rev-parse", "HEAD"] }
+    git(root, args)?.trim().clone()
+}
+
+/// The titles of all commits on `main`, or nothing if this copy of the repository doesn't have that branch.
+priv fn read_main_titles(root: str) -> Option<Vec<str>> needs { std.sys.Process } fails { release.Problem } {
+    let .Some(name) = find_ref(root, "refs/remotes/origin/${release.MAIN}")? else { return .None }
+    .Some(git(root, ["log", "--first-parent", "--no-show-signature", "--no-color", "--encoding=UTF-8", "--format=format:%s", name.clone(), "--"])?.split("\n"))
 }
 
 /// Everything that the working folder has changed since a commit, as one commit.

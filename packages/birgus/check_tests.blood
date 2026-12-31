@@ -220,3 +220,46 @@ test "a pull request that removes birgus.toml" {
         assert run_check(folder, variables)? == refused
     }
 }
+
+test "a pull request to a release branch in a workflow" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        begin(folder, SIMPLE)?
+        put(folder, "version", "v 0.0.0")?
+        commit(folder, "feat: a")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.0" }
+        run_git(folder, ["branch", "release/0.1"])?
+        merge(folder, "fix: b (#3)", "b")?
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["update-ref", "refs/remotes/origin/release/0.1", "release/0.1"])?
+        run_git(folder, ["switch", "--quiet", "--create", "fix/b", "release/0.1"])?
+        merge(folder, "wip", "b")?
+        let fix = [("BIRGUS_TITLE", "fix: b"), ("GITHUB_BASE_REF", "release/0.1")]
+        assert run_check(folder, fix)?.starts_with("1 error: main can still release 0.1.x itself, so release/0.1 has to wait.")
+
+        // Now main has 0.2.0, and the check runs again.
+        run_git(folder, ["switch", "--quiet", "main"])?
+        merge(folder, "feat: c", "c")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.2.0" }
+        run_git(folder, ["update-ref", "refs/remotes/origin/main", "main"])?
+        run_git(folder, ["switch", "--quiet", "fix/b"])?
+        assert run_check(folder, fix)? == "0 ok\n"
+        assert run_check(folder, [("BIRGUS_TITLE", "fix: d"), fix[1].clone()])?.starts_with("0 warning: main has no commit called `fix: d`.")
+        assert run_check(folder, [("BIRGUS_TITLE", "feat: b"), fix[1].clone()])? == "1 error: release/0.1 only gets patches, but \"b\" needs a minor version\n"
+        assert run_check(folder, [fix[0].clone(), ("GITHUB_BASE_REF", "release/x")])?.contains("the branch release/x isn't a release branch")
+
+        // The branch releases 0.1.1 after this pull request started.
+        run_git(folder, ["switch", "--quiet", "release/0.1"])?
+        merge(folder, "fix: e", "e")?
+        provide { std.sys.Env.Empty } { assert ship(folder, 0)? == "chore: release 0.1.1" }
+        run_git(folder, ["update-ref", "refs/remotes/origin/release/0.1", "release/0.1"])?
+        run_git(folder, ["switch", "--quiet", "fix/b"])?
+        assert run_check(folder, fix)? == "0 ok\n"
+
+        // Without a workflow, the branch that's checked out says it.
+        run_git(folder, ["switch", "--quiet", "release/0.1"])?
+        assert run_check(folder, [])? == "0 ok\n"
+    }
+}

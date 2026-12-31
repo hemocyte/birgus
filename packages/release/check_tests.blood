@@ -204,3 +204,49 @@ test "a note with a type that's turned off" {
     // Not the fault of this pull request.
     assert found(config, "feat: a\nfix: b | b +.changes/b.md\nfix: c", [""], add_style)? == ""
 }
+
+priv const OLD_BRANCH: str = "feat: a\ntag v1.2.0\n"
+
+/// Checks a pull request to `release/1.2`, while `main` has 1.3.0 and some titles.
+priv fn to_branch(title: str, titles: [str]) -> str {
+    try {
+        found("", "${OLD_BRANCH}${title}", ["## 1.2.0\n"], |mut proposal: Proposal| {
+            proposal.config.branch = Branch { name: "release/1.2", series: .Some(Series { package: 0, major: 1, minor: 2 }) }
+            proposal.repository.tags.push(Tag { name: "v1.3.0", commit: "x" })
+            proposal.main_titles = .Some(titles.to_vec())
+        })?
+    } catch { problem => problem.text.clone() }
+}
+
+test "a pull request to a release branch" {
+    assert to_branch("fix: b", ["feat: a (#1)", "fix: b (#2)"]) == ""
+    assert to_branch("fix: b (#2)", ["fix: b (#2)"]) == ""
+    assert to_branch("fix: b", ["fix: c (#2)"]) ==
+        "warning: main has no commit called `fix: b`. If it has the same problem, merge the fix there first, and then cherry-pick it with the same title"
+    for title in ["ci: b", "revert: fix: b"] { assert to_branch(title, []) == "" }
+    assert to_branch("feat: b", ["feat: b"]) == "release/1.2 only gets patches, but \"b\" needs a minor version"
+}
+
+test "the release pull request of a release branch" {
+    for (branch, wanted) in [("birgus/release@1.2", ""), ("birgus/release", "CHANGELOG.md: only the release pull request changes the version at the top, which was 1.2.0 and is 1.2.1 now")] {
+        assert found("", "${OLD_BRANCH}chore: release 1.2.1", ["## 1.2.0\n"], |mut proposal: Proposal| {
+            proposal.config.branch = Branch { name: "release/1.2", series: .Some(Series { package: 0, major: 1, minor: 2 }) }
+            proposal.repository.changelogs[0] = "## 1.2.1\n## 1.2.0\n"
+            proposal.branch = branch.clone()
+        })? == wanted
+    }
+}
+
+test "files of a package that a release branch doesn't release" {
+    assert found(TWO, "feat: a | core/a cli/a\ntag core-v1.0.0\nfix: b | cli/b", ["", ""], |mut proposal: Proposal| {
+        proposal.config.branch = Branch { name: "release/core-1.0", series: .Some(Series { package: 0, major: 1, minor: 0 }) }
+    })? == "warning: release/core-1.0 doesn't release the files that this changes, so `fix: b` will never be released"
+}
+
+test "a patch from a release branch isn't the last version of main" {
+    let config = "prerelease = 'beta'\n[[files]]\npath = 'a'\ntext = 'v={version}'\nstable = true"
+    assert found(config, "${START}feat: b\ntag v0.2.0-beta.1\nfix: c", ["## 0.2.0-beta.1\n## 0.1.0\n"], |mut proposal: Proposal| {
+        proposal.files.insert("a", "v=0.1.0")
+        proposal.repository.tags.push(Tag { name: "v0.1.1", commit: "x" })
+    })? == ""
+}

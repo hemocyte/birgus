@@ -248,11 +248,11 @@ class World:
         self.outputs = dict(line.split("=", 1) for line in lines)
         return said
 
-    def check(self, work, title, branch):
+    def check(self, work, title, branch, base="main"):
         """What `birgus check` says about a pull request, whose changes are in the folder."""
         env = {
             **os.environ, "BIRGUS_TITLE": title, "BIRGUS_HEAD_REPOSITORY": REPOSITORY, "GITHUB_REPOSITORY": REPOSITORY,
-            "GITHUB_BASE_REF": "main", "GITHUB_HEAD_REF": branch, "GITHUB_ACTIONS": "",
+            "GITHUB_BASE_REF": base, "GITHUB_HEAD_REF": branch, "GITHUB_ACTIONS": "",
         }
         done = subprocess.run([str(pathlib.Path(__file__).resolve().parent.parent / "build/birgus"), "check"], cwd=work, env=env, capture_output=True, text=True)
         return done.stdout + done.stderr
@@ -276,9 +276,7 @@ class World:
         self.save(state)
         work = self.checkout(pull["base"])
         git(work, "merge", "--quiet", "--squash", f"origin/{name}")
-        # It only knows pull requests to `main` so far.
-        if pull["base"] == "main":
-            same(self.check(work, pull["title"], name), "ok\n")
+        same(self.check(work, pull["title"], name, pull["base"]), "ok\n")
         git(work, "commit", "--quiet", "-m", f"{pull['title']} (#{pull['number']})")
         git(work, "push", "--quiet", "origin", f"HEAD:{pull['base']}", f":{name}")
         return git(work, "rev-parse", "HEAD")

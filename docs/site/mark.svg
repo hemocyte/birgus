@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Birgus</title>
+  <path fill="#fff3ec" d="M92 294Q72 266 92 238L148 146Q166 118 200 118H872Q932 118 932 178V354Q932 414 872 414H200Q166 414 148 386Z"/>
+  <circle cx="214" cy="266" r="44" fill="#3d2266"/>
+  <path fill="none" stroke="#3d2266" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" d="M392 266H776"/>
+  <path fill="none" stroke="#c4a1ff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" d="M380 740Q220 710 160 800M400 810Q280 820 246 910"/>
+  <path fill="none" stroke="#c4a1ff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" d="M390 680Q270 650 292 540"/>
+  <path fill="#c4a1ff" stroke="#3d2266" stroke-width="28" stroke-linejoin="round" d="M292 455L353 334A122 122 0 1 1 231 334Z"/>
+  <g transform="matrix(-1 0 0 1 1024 0)"><path fill="none" stroke="#c4a1ff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" d="M380 740Q220 710 160 800M400 810Q280 820 246 910"/>
+  <path fill="none" stroke="#c4a1ff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" d="M390 680Q270 650 292 540"/>
+  <path fill="#c4a1ff" stroke="#3d2266" stroke-width="28" stroke-linejoin="round" d="M292 455L353 334A122 122 0 1 1 231 334Z"/>
+  </g>
+  <ellipse cx="512" cy="750" rx="200" ry="146" fill="#c4a1ff" stroke="#3d2266" stroke-width="28" stroke-linejoin="round"/>
+  <path fill="none" stroke="#c4a1ff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M448 660V570"/>
+  <circle cx="448" cy="540" r="68" fill="#3d2266"/>
+  <circle cx="448" cy="540" r="54" fill="#fff3ec"/>
+  <circle cx="448" cy="540" r="24" fill="#3d2266"/>
+  <g transform="matrix(-1 0 0 1 1024 0)"><path fill="none" stroke="#c4a1ff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M448 660V570"/>
+  <circle cx="448" cy="540" r="68" fill="#3d2266"/>
+  <circle cx="448" cy="540" r="54" fill="#fff3ec"/>
+  <circle cx="448" cy="540" r="24" fill="#3d2266"/>
+  </g>
+</svg>

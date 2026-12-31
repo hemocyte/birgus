@@ -1,4 +1,4 @@
-# How Birgus releases itself. docs/plan.md explains the keys.
+# How Birgus releases itself. docs/site/settings.md explains the keys.
 draft = true # so that the workflow can add the programs before it's published
 
 [[files]]
@@ -12,4 +12,14 @@ text = 'VERSION: str = "{version}"'
 [[files]]
 path = "README.md"
 text = "version={version}"
+stable = true
+
+[[files]]
+path = "docs/site/install.mdx"
+text = "version={version}"
+stable = true
+
+[[files]]
+path = "docs/site/use.md"
+text = ["hemocyte/birgus@<commit> # v{version}", "commits/v{version}"]
 stable = true

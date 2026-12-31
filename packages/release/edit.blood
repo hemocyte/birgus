@@ -53,10 +53,14 @@ pub fn release_changes(
         let .Some(release) = outlook.release else { continue }
         for place in config.packages[outlook.package].files {
             if place.stable && !release.version.is_stable() { continue }
-            if place.stable {
-                find_place(place, files, release.previous_stable, release.version, mut spans, mut problems)
+            if find_need(place, outlook.needs) is .Some(need) {
+                // Without a version, the package would wait instead of having a release.
+                let .Some(version) = need.version else { continue }
+                find_place(place, files, .None, known_versions(place, need), version, mut spans, mut problems)
+            } else if place.stable {
+                find_place(place, files, release.previous_stable, [], release.version, mut spans, mut problems)
             } else {
-                find_place(place, files, release.previous, release.version, mut spans, mut problems)
+                find_place(place, files, release.previous, [], release.version, mut spans, mut problems)
             }
         }
     }
@@ -89,27 +93,55 @@ pub fn release_changes(
     out
 }
 
-/// Looks for the version texts of a package without changing them. `last` is the version that the files should have, and
-/// `stable` the one for files that only stable releases change. Without one, any version will do.
+/// Looks for the texts with a package's own version, without changing them. `last` is the version that the files should
+/// have, and `stable` the one for files that only stable releases change. Without one, any version will do.
 pub fn check_files(unit: Unit, files: Map<str, str>, last: Option<Version>, stable: Option<Version>) -> Vec<Problem> {
     let problems: Vec<Problem> = []
     let spans = Map.new<str, Vec<Span>>()
     let new = Version { major: 0, minor: 0, patch: 0 }
     for place in unit.files {
+        if !place.version_of.is_empty() { continue }
         if place.stable {
-            find_place(place, files, stable, new, mut spans, mut problems)
+            find_place(place, files, stable, [], new, mut spans, mut problems)
         } else {
-            find_place(place, files, last, new, mut spans, mut problems)
+            find_place(place, files, last, [], new, mut spans, mut problems)
         }
     }
     problems
 }
 
-/// Finds the versions in every file of a place. Each file needs each text at least once.
+/// Looks for the texts with the version of a dependency, without changing them.
+pub fn check_needs(unit: Unit, files: Map<str, str>, needs: [Need]) -> Vec<Problem> {
+    let problems: Vec<Problem> = []
+    let spans = Map.new<str, Vec<Span>>()
+    let new = Version { major: 0, minor: 0, patch: 0 }
+    for place in unit.files {
+        let .Some(need) = find_need(place, needs) else { continue }
+        find_place(place, files, .None, known_versions(place, need), new, mut spans, mut problems)
+    }
+    problems
+}
+
+/// The dependency whose version is in a place, or nothing if it's the package's own version.
+priv fn find_need(place: Place, needs: [Need]) -> Option<Need> {
+    for need in needs {
+        if need.name == place.version_of { return .Some(need.clone()) }
+    }
+    .None
+}
+
+priv fn known_versions(place: Place, need: Need) -> Vec<Version> {
+    if place.stable { need.known_stable.clone() } else { need.known.clone() }
+}
+
+/// Finds the versions in every file of a place. Each file needs each text at least once. `old` is the version to look
+/// for. For a dependency it's the newest one in the file out of `known`, because somebody can have changed it by hand.
+/// Without either, any version will do.
 priv fn find_place(
     place: Place,
     files: Map<str, str>,
     old: Option<Version>,
+    known: Vec<Version>,
     new: Version,
     mut spans: Map<str, Vec<Span>>,
     mut problems: Vec<Problem>,
@@ -121,7 +153,12 @@ priv fn find_place(
         let text = files.lookup(path) ?? ""
         let found = spans.lookup(path) ?? []
         for wanted in place.texts {
-            let fresh = find_text(text, wanted, old)
+            let newest = newest_known(text, wanted, known)
+            if newest.is_none() && !known.is_empty() {
+                problems.push(Problem { text: "${path} doesn't have `${wanted}` with a version of ${place.version_of} that's released" })
+                continue
+            }
+            let fresh = if newest.is_some() { find_text(text, wanted, newest) } else { find_text(text, wanted, old) }
             if fresh.is_empty() {
                 let shown = if old is .Some(version) { "`${wanted.replace(HOLE, std.text.show(version))}`" } else { "`${wanted}` with a version in it" }
                 problems.push(Problem { text: "${path} doesn't have ${shown}" })
@@ -131,6 +168,17 @@ priv fn find_place(
         spans.insert(path.clone(), found)
     }
     if !any { problems.push(Problem { text: "birgus.toml: no file matches `${place.path}`" }) }
+}
+
+/// The newest version that a text has at the right place, out of the known ones.
+priv fn newest_known(text: str, wanted: str, known: Vec<Version>) -> Option<Version> {
+    let best: Option<Version> = .None
+    for (from, to) in find_text(text, wanted, .None) {
+        let .Some(version) = read_version(text[from..to]) else { continue }
+        if !known.contains(version) { continue }
+        if best is .None || best is .Some(other) && version.is_higher(other) { best = .Some(version.clone()) }
+    }
+    best
 }
 
 /// Where the versions inside a text such as `version: "{version}"` start and end.
@@ -177,7 +225,7 @@ priv fn replace_spans(text: str, spans: Vec<Span>) -> str fails { Problem } {
         if span.from < at {
             // Two texts can find the same version.
             if span.version == last { continue }
-            fail Problem { text: "birgus.toml: two packages write their version in the same place, ${last} and ${span.version}" }
+            fail Problem { text: "birgus.toml: two texts write a different version in the same place, ${last} and ${span.version}" }
         }
         out.push(text[at..span.from])
         out.push(span.version)

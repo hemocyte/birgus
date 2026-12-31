@@ -230,6 +230,28 @@ test "a release pull request for each package" {
     }
 }
 
+test "the version of a dependency in a file" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("birgus-")?
+        let folder = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        provide { std.sys.Env.Empty } {
+            begin(folder, "pull_requests = 'separate'\n${TWO}[[packages.cli.files]]\npath = 'cli/version'\ntext = 'needs core {version}'\nversion_of = 'core'\n")?
+            put(folder, "core/version", "core 0.0.0")?
+            put(folder, "cli/version", "cli 0.0.0\nneeds core 0.0.0\n")?
+            commit(folder, "feat: start")?
+            assert see(folder).ends_with("\n\ncli waits, because its files have the version of core, which has no release yet.\n")
+            assert ship(folder, 0)? == "chore: release core 0.1.0"
+            assert see(folder).ends_with("\ncli/version:1\n- cli 0.0.0\n+ cli 0.1.0\ncli/version:2\n- needs core 0.0.0\n+ needs core 0.1.0\n")
+            assert ship(folder, 1)? == "chore: release cli 0.1.0"
+            merge(folder, "feat: more", "core/a")?
+            assert !see(folder).contains("needs core")
+            assert ship(folder, 0)? == "chore: release core 0.2.0"
+            assert see(folder).ends_with("\ncli/version:1\n- cli 0.1.0\n+ cli 0.1.1\ncli/version:2\n- needs core 0.1.0\n+ needs core 0.2.0\n")
+        }
+    }
+}
+
 test "what Git and the folder can look like" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("birgus-")?

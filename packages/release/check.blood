@@ -84,7 +84,10 @@ pub fn check_proposal(proposal: Proposal) -> Vec<Finding> fails { Problem } {
         }
     }
     if !out.is_empty() { return out }
-    make_plan(config, known)?
+    for outlook in make_plan(config, known)? {
+        for problem in check_needs(config.packages[outlook.package], proposal.files, outlook.needs) { out.push(failure(problem.text)) }
+    }
+    if !out.is_empty() { return out }
     if !proposal.has_title { return out }
 
     let commit = repository.commits[head]

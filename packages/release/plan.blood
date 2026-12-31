@@ -20,7 +20,7 @@ pub struct Tag {
 pub struct Outlook {
     pub package: u64
     pub release: Option<Release>
-    /// A package that has to leave its prerelease first. Empty if there's none.
+    /// A package that has to leave its prerelease first, or get its first release. Empty if there's none.
     pub waits_for: str
     /// The packages that it depends on.
     pub needs: Vec<Need>
@@ -106,7 +106,13 @@ pub fn finished_notes(config: Config, repository: Repository, plan: [Outlook], p
 /// Why a package waits, or nothing if it doesn't.
 pub fn why_waiting(config: Config, outlook: Outlook) -> Option<str> {
     if outlook.waits_for.is_empty() { return .None }
-    .Some("${config.packages[outlook.package].name} waits, because it can only leave its prerelease after ${outlook.waits_for} did.")
+    let name = config.packages[outlook.package].name
+    for need in outlook.needs {
+        if need.name == outlook.waits_for && need.version.is_none() {
+            return .Some("${name} waits, because its files have the version of ${need.name}, which has no release yet.")
+        }
+    }
+    .Some("${name} waits, because it can only leave its prerelease after ${outlook.waits_for} did.")
 }
 
 /// The packages of each release pull request.
@@ -215,6 +221,15 @@ priv fn look_ahead(
         if other.name == tag { fail about(unit, "the next version would be ${version}, but there's a tag ${tag} outside the history of main") }
     }
 
+    for place in unit.files {
+        if place.stable && !is_stable { continue }
+        for need in needs {
+            if need.name == place.version_of && need.version.is_none() {
+                return Outlook { package, release: .None, waits_for: need.name.clone(), needs, unread: changes.unread.clone(), done }
+            }
+        }
+    }
+
     let behind: Vec<str> = []
     if config.separate {
         for name in unit.depends {
@@ -278,7 +293,8 @@ priv fn start_after(done: Done, headings: [Heading], positions: Map<str, u64>, u
 }
 
 /// The new versions of the packages that this one depends on. `own` is its own last release, which already lists the
-/// versions that were released together with it. The first release lists none, and nothing has to make up for that.
+/// versions that were released together with it. The first release lists none, and nothing has to make up for that unless
+/// the files have the version.
 priv fn find_updates(
     config: Config,
     package: u64,
@@ -289,10 +305,12 @@ priv fn find_updates(
 ) -> Vec<Update> {
     let out: Vec<Update> = []
     let .Some(own_at) = own else { return out }
-    let start = from
-    if [done.at for done in past[package] if done.at < own_at].is_empty() { start = std.num.max(from, own_at + 1) }
-    for name in config.packages[package].depends {
+    let unit = config.packages[package]
+    let is_first = [done.at for done in past[package] if done.at < own_at].is_empty()
+    for name in unit.depends {
         let .Some(other) = find_unit(config, name) else { continue }
+        let is_written = ![place.path.clone() for place in unit.files if place.version_of == name].is_empty()
+        let start = if is_first && !is_written { std.num.max(from, own_at + 1) } else { from }
         let found: Option<Version> = .None
         if !config.separate {
             for outlook in planned {

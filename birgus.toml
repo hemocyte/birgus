@@ -1,0 +1,15 @@
+# How Birgus releases itself. docs/plan.md explains the keys.
+draft = true # so that the workflow can add the programs before it's published
+
+[[files]]
+path = "packages/*/package.blood"
+text = 'version: "{version}"'
+
+[[files]]
+path = "packages/birgus/main.blood"
+text = 'VERSION: str = "{version}"'
+
+[[files]]
+path = "README.md"
+text = "version={version}"
+stable = true

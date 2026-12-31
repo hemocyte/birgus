@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Compares the pages in docs/site and the README with what build/birgus and action.yml do: the keys of birgus.toml, the
+types, the commands, the inputs and outputs, the examples, and the exit statuses."""
+import os, pathlib, re, subprocess, sys, tempfile, tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PAGES = sorted((ROOT / "docs/site").glob("*.md*"))
+ENV = {"PATH": f"{ROOT / 'build'}:{os.environ['PATH']}", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+for who in "AUTHOR", "COMMITTER":
+    ENV |= {f"GIT_{who}_NAME": "You", f"GIT_{who}_EMAIL": "you@example.com"}
+failed = []
+
+
+def read(name):
+    return (ROOT / name).read_text()
+
+
+def page(name):
+    return read(f"docs/site/{name}")
+
+
+def same(name, documented, real):
+    """Both ways, so nothing is missing and nothing is left over."""
+    documented, real = set(documented), set(real)
+    if not real:
+        failed.append(name)
+        print(f"failed: {name}: found nothing in the program, so this script needs a change")
+    for what, some in ("only in the documentation", documented - real), ("only in the program", real - documented):
+        if some:
+            failed.append(name)
+            print(f"failed: {name}, {what}: {', '.join(sorted(map(str, some)))}")
+
+
+def expect(name, documented, real):
+    if documented != real:
+        failed.append(name)
+        print(f"failed: {name}\n  the documentation: {documented!r}\n  the program:       {real!r}")
+
+
+def section(text, heading):
+    return re.search(rf"(?ms)^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text)[1]
+
+
+def rows(text):
+    """The cells of each line in the tables, without the headings."""
+    tables = re.findall(r"(?m)^\| -+.*\n((?:\|.*\n)+)", text)
+    return [[cell.strip() for cell in line.split("|")[1:-1]] for table in tables for line in table.splitlines()]
+
+
+def words(text):
+    return re.findall(r"`([^`]+)`", text)
+
+
+def blocks(text, language):
+    return re.findall(rf"(?ms)^```{language}\b[^\n]*\n(.*?)^```$", text)
+
+
+def run(here, *command, **env):
+    done = subprocess.run(command, cwd=here, env={**ENV, **env}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
+def start(here, config):
+    here.mkdir()
+    run(here, "git", "init", "--quiet", "--initial-branch=main")
+    run(here, "git", "remote", "add", "origin", "https://github.com/you/mytool.git")
+    (here / "birgus.toml").write_text(config)
+
+
+def commit(here, day, title):
+    when = f"{day}T12:00:00Z"
+    run(here, "git", "add", "--all")
+    status, output = run(here, "git", "commit", "--quiet", "--allow-empty", "-m", title, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+    if status:
+        sys.exit(f"test-docs: git commit failed: {output}")
+
+
+def make_example(here):
+    """The repository of the examples, which has one release and three commits after it."""
+    start(here, blocks(page("use.md"), "toml")[0])
+    (here / "package.json").write_text('{\n  "name": "mytool",\n  "version": "0.1.0"\n}\n')
+    (here / "CHANGELOG.md").write_text("# Changelog\n\n## 0.1.0 (2027-01-02)\n\n### Features\n\n* print the weather\n")
+    commit(here, "2027-01-02", "chore: release 0.1.0 (#2)")
+    run(here, "git", "tag", "v0.1.0")
+    for number, (day, title) in enumerate((("03", "docs: explain the units"), ("04", "feat: choose a city"), ("04", "fix: show temperatures below zero")), 3):
+        (here / f"{number}.txt").write_text(title)
+        commit(here, f"2027-01-{day}", f"{title} (#{number})")
+
+
+def check_keys():
+    source, settings = read("packages/release/config.blood"), page("settings.md")
+
+    def read_by(function):
+        """The keys that a function of config.blood knows."""
+        body = re.search(rf"(?ms)^priv fn {function}\(.*?^}}", source)[0]
+        # The first `match` with a certain indent has the keys, and the ones inside it have their values.
+        indent = re.search(r"(?m)^( +)match entry\.key \{", body)[1] + "    "
+        return {key for line in re.findall(rf'(?m)^{indent}("\w+".*?) =>', body) for key in re.findall(r'"(\w+)"', line)}
+
+    above = set(re.findall(r'"(\w+)"', re.search(r'(?m)^ +("\w+".*) => \{\n.*goes above the packages', source)[1]))
+    keys = {
+        "For the repository": above,
+        "For a package": (read_by("read_unit") - above) | read_by("read_key"),
+        "For files with the version": read_by("read_place"),
+    }
+    for heading, real in keys.items():
+        same(f'the keys under "{heading}"', [words(cells[0])[0] for cells in rows(section(settings, heading))], real)
+    types = [words(cells[0])[0] for cells in rows(page("types.md")) if cells[1].startswith("How far") or cells[1].startswith("The title of")]
+    same("the keys of a type", types, read_by("read_type_key"))
+
+
+def try_config(text, *command, **env):
+    """What Birgus says in a repository with this birgus.toml."""
+    with tempfile.TemporaryDirectory(prefix="birgus-") as name:
+        here = pathlib.Path(name) / "repository"
+        start(here, text)
+        commit(here, "2027-01-02", "docs: start")
+        return run(here, "birgus", *command, **env)[1]
+
+
+def check_configs():
+    for file in [ROOT / "README.md", *PAGES]:
+        for number, block in enumerate(blocks(file.read_text(), "toml"), 1):
+            said = try_config(block, "preview")
+            # A key that Birgus doesn't know or a wrong value. The files of the example aren't there, which is fine.
+            expect(f"example {number} of birgus.toml in {file.name}", "", said if "birgus.toml" in said and "matches no file" not in said else "")
+
+
+def check_types():
+    source = re.search(r"(?s)pub fn built_in_types.*?\n}", read("packages/release/title.blood"))[0]
+    step = {"Minor": "minor", "Patch": "patch"}
+    real = [(name, step[how], heading) for name, how, heading in re.findall(r'name: "(\w+)", step: \.(\w+), section: "(.*?)"', source)]
+    real += [(name, "none", "not listed") for name in re.findall(r'"(\w+)"', re.search(r"for name in \[(.*?)\]", source)[1]) if name != "revert"]
+    table = [cells for cells in rows(page("types.md")) if len(cells) == 3 and cells[1] in ("minor", "patch", "none")]
+    same("the types", [(name, how, heading) for names, how, heading in table for name in words(names)], real)
+    said = try_config("", "check", BIRGUS_TITLE="nonsense")
+    listed = re.search(r"one space: (.*?)\. For example", said)[1].split(", ")
+    same("the names of the types", [name for name, _, _ in real] + ["revert"], listed)
+
+
+def check_commands():
+    commands = page("commands.md")
+    about = run(ROOT, "birgus", "--help")[1]
+    real = [name for name in re.findall(r"(?m)^  (\S+)  +", about)]
+    same("the commands", [words(cells[0])[0].removeprefix("birgus ") for cells in rows(commands) if cells[0].startswith("`birgus")], real)
+    source = "".join(p.read_text() for p in sorted((ROOT / "packages/birgus").glob("*.blood")) if not p.stem.endswith("_tests"))
+    same("the variables", [name for name in re.findall(r"`(BIRGUS_\w+)`", commands) if name != "BIRGUS_"], re.findall(r'"(BIRGUS_\w+)"', source))
+
+
+def check_action():
+    action = read("action.yml")
+    inputs, outputs = re.search(r"(?ms)^inputs:\n(.*?)^outputs:\n(.*?)^runs:", action).groups()
+    for name, text in ("Inputs", inputs), ("Outputs", outputs):
+        same(f"the {name.lower()} of the action", [words(cells[0])[0] for cells in rows(section(page("action.md"), name))], re.findall(r"(?m)^  (\w+):", text))
+
+
+def check_examples(folder):
+    example = folder / "example"
+    make_example(example)
+    for file in [ROOT / "README.md", *PAGES]:
+        for block in blocks(file.read_text(), "console"):
+            command, _, output = block.partition("\n")
+            expect(f"`{command[2:]}` in {file.name}", output, run(example, "bash", "-c", command[2:])[1])
+    statuses = {0: run(example, "birgus", "preview")[0], 1: run(folder, "birgus", "preview")[0], 2: run(example, "birgus", "nonsense")[0]}
+    for wanted, status in statuses.items():
+        expect(f"the exit status {wanted}", wanted, status)
+    same("the list of exit statuses", [int(cells[0]) for cells in rows(section(page("commands.md"), "Exit status"))], statuses)
+    # The first example of settings.md works as a whole.
+    start(folder / "settings", blocks(page("settings.md"), "toml")[0])
+    (folder / "settings/packages/a").mkdir(parents=True)
+    (folder / "settings/packages/a/package.json").write_text('{"version": "0.0.1"}\n')
+    (folder / "settings/README.md").write_text('version=0.0.1\ntag: "v0.0.1"\n')
+    commit(folder / "settings", "2027-01-02", "feat: start")
+    said = run(folder / "settings", "birgus", "preview")[1]
+    expect("the lines that the example of settings.md changes", 3, len(re.findall(r"(?m)^\+ .*0\.1\.0", said)))
+
+
+check_keys()
+check_configs()
+check_types()
+check_commands()
+check_action()
+with tempfile.TemporaryDirectory(prefix="birgus-") as name:
+    check_examples(pathlib.Path(name))
+print(f"{len(failed)} parts of the documentation differ from the program" if failed else "the documentation says what the program does")
+sys.exit(1 if failed else 0)

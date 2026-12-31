@@ -89,7 +89,7 @@ test "the highest tag on main is the last release" {
     assert told(read_config("")?, repository).contains("there's a tag v0.1.1 outside the history of main")
 }
 
-// Every row of the table under "Prereleases" in docs/plan.md.
+// Every row of the table in docs/site/prereleases.md.
 test "prereleases, step by step" {
     let start = "feat: a\ntag v1.2.3\n"
     let beta = "prerelease = 'beta'"

@@ -51,6 +51,19 @@ jobs:
           persist-credentials: false
       - uses: hemocyte/.github/actions/check-shared@7ef1b68d1742de29bf79fed9a0d880d54ba91c9c # v0.4.0
 
+  # Builds the documentation site with the pages in docs/site.
+  docs:
+    name: Documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hemocyte/.github/actions/check-docs@49e9136ecc24b9b19838de623f99b74e14c25c3d # v0.2.0
+
   # Checks the title, which becomes the commit on main, and birgus.toml with the versions in the files.
   # This is the Birgus that would make the next release, and not the one in the pull request.
   birgus:
@@ -74,7 +87,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [check, shared, birgus]
+    needs: [check, shared, docs, birgus]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -92,5 +105,6 @@ jobs:
           }
           expect check true
           expect shared true
+          expect docs true
           expect birgus "$PULL_REQUEST"
           exit "$status"

@@ -8,6 +8,7 @@ blood check
 blood lint
 blood test
 scripts/build
+scripts/test-docs
 scripts/replay
 scripts/simulate
 scripts/package

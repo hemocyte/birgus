@@ -130,7 +130,7 @@ Birgus can't read these titles, so they aren't in the changelog:
     }
 }
 
-// The table under "Prereleases" in docs/plan.md, with real releases in between.
+// The table in docs/site/prereleases.md, with real releases in between.
 test "a package goes through its prereleases" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("birgus-")?

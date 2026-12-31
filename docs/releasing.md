@@ -5,7 +5,8 @@
    one. `feat`, `fix` and `perf` commits and breaking changes lead to a release, and others wait for the next one.
 3. Merge that pull request when you want to release.
 4. The workflow [release.yml](../.github/workflows/release.yml) makes the tag and a draft release. It builds and
-   tests the program on each platform, adds the archives, `SHA256SUMS` and attestations, and publishes.
+   tests the program on each platform, adds the archives, `SHA256SUMS` and attestations, and publishes. Then it
+   updates [the documentation](https://hemocyte.github.io/birgus/). If only that job fails, the release is fine.
 
 Nothing can change in a release after it's published, and nobody can move or delete its tag.
 
@@ -17,7 +18,8 @@ doesn't need issues.
 
 ## A patch of an older version
 
-This makes 0.1.1 while `main` is at 0.2.0 or a prerelease of it. [The plan](plan.md#release-branches) has the rules.
+This makes 0.1.1 while `main` is at 0.2.0 or a prerelease of it. [Release branches](site/release-branches.md) has the
+rules.
 
 1. Make the branch at the tag of the last stable release of 0.1.x, if it isn't there yet. Only the maintainer can:
    `git push origin 'v0.1.0^{commit}:refs/heads/release/0.1'`
@@ -52,4 +54,5 @@ commit. Dependabot updates that commit after a release. 0.1.0 had none before it
 ## Where the version is
 
 [birgus.toml](../birgus.toml) names every place. `birgus check` looks at them in each pull request, and
-`scripts/check-version` before each build. The README keeps the last stable version during a prerelease.
+`scripts/check-version` before each build. The README and the pages in
+[docs/site](site) keep the last stable version during a prerelease.

@@ -2,24 +2,52 @@
 
 # Birgus
 
-Birgus is a release tool, written in [Blood](https://blood-lang.org). It checks the titles of pull requests, keeps a
-release pull request up to date, and makes the tags and GitHub releases when that's merged.
-
-It's new, and its first user is this repository. [docs/plan.md](docs/plan.md) explains how it works and what
-comes next.
-
-These are its commands, for a repository with a [`birgus.toml`](docs/plan.md#configuration):
-
-- `birgus preview` prints the next versions, the entries for the changelogs and every line that would change. It changes nothing.
-- `birgus check` checks `birgus.toml` and the versions in the files, and the title of a pull request if it's in
-  `BIRGUS_TITLE`. It changes nothing either. Without a `birgus.toml`, it only checks the title.
-- `birgus release` makes the missing tags and releases on GitHub, for a commit of `main`.
-- `birgus pr` opens, updates and closes the release pull requests, for the newest commit of `main`.
-
-The last two need the [GitHub CLI](https://cli.github.com). In a workflow, the [action](action.yml) runs these commands, and
-the [plan](docs/plan.md#in-a-workflow) shows how.
+Birgus turns the titles of pull requests into versions, changelogs and GitHub releases. It keeps a release pull
+request open with the next version. When you merge that one, it makes the tag and the release. It's written in
+[Blood](https://blood-lang.org).
 
 Birgus is named after the coconut crab, a hermit crab that starts in a borrowed shell and later leaves it.
+
+A `birgus.toml` says where the version is:
+
+```toml
+[[files]]
+path = "package.json"
+text = '"version": "{version}"'
+```
+
+`birgus preview` then shows the next release, and changes nothing:
+
+```console
+$ birgus preview
+chore: release 0.2.0
+
+The tag is v0.2.0. CHANGELOG.md gets this entry:
+
+## [0.2.0](https://github.com/you/mytool/compare/v0.1.0...v0.2.0) (2027-01-04)
+<!-- birgus: bef76fb524829525ae14150fa120e5f497639e3c -->
+
+### Features
+
+* choose a city ([#4](https://github.com/you/mytool/issues/4)) ([17060b5](https://github.com/you/mytool/commit/17060b5f192f6e62521eb617699ac0e3607d6398))
+
+### Bug Fixes
+
+* show temperatures below zero ([#5](https://github.com/you/mytool/issues/5)) ([bef76fb](https://github.com/you/mytool/commit/bef76fb524829525ae14150fa120e5f497639e3c))
+
+CHANGELOG.md changes.
+
+package.json:3
+-   "version": "0.1.0"
++   "version": "0.2.0"
+```
+
+In a workflow, the action `hemocyte/birgus` checks pull requests and makes the releases.
+**[The documentation](https://hemocyte.github.io/birgus/)** explains how to
+[set it up](https://hemocyte.github.io/birgus/use/), and has every
+[setting](https://hemocyte.github.io/birgus/settings/).
+
+Birgus is new, and only works with GitHub. The projects of [Hemocyte](https://github.com/hemocyte) release with it.
 
 ## Install
 
@@ -44,19 +72,9 @@ mkdir -p ~/.local/bin
 install -m 755 "birgus-$version-$platform/birgus" ~/.local/bin/
 ```
 
-## Work on it
+## Contributing
 
-You need the version of Blood that [workspace.blood](workspace.blood) names, `clang` and Python 3.11 or newer.
-
-| Command | What it does |
-| --- | --- |
-| `scripts/build` | Builds the program into `build/birgus` |
-| `scripts/check` | Runs every check, as CI does |
-| `scripts/replay` | Replays the old releases of Limulus and Pagurus, and compares them |
-| `scripts/simulate` | Runs `birgus pr` and `birgus release` against a GitHub that the script plays itself, and tries what can go wrong |
-| `scripts/package` | Packs the program for a release, in `dist/` |
-
-[docs/releasing.md](docs/releasing.md) explains the releases.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test Birgus.
 
 ## License
 

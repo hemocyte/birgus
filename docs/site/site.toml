@@ -1,0 +1,28 @@
+# How https://hemocyte.github.io/birgus/ looks, and the order of its pages. The README of
+# https://github.com/hemocyte/hemocyte.github.io explains the fields.
+name = "Birgus"
+description = "Turns the titles of pull requests into versions, changelogs and GitHub releases."
+
+[colors]
+dark = "#3d2266"
+bright = "#c4a1ff"
+
+[[sidebar]]
+label = "Start"
+pages = ["install", "use"]
+
+[[sidebar]]
+label = "Guides"
+pages = ["several-packages", "prereleases", "release-branches", "notes", "problems"]
+
+[[sidebar]]
+label = "Configuration"
+pages = ["settings", "types"]
+
+[[sidebar]]
+label = "Reference"
+pages = ["commands", "action", "checks", "versions", "changelog"]
+
+[[sidebar]]
+label = "About"
+pages = ["security"]

@@ -8,8 +8,13 @@ name: Release
 on: # zizmor: ignore[concurrency-limits]
   push:
     branches: [main]
-  # For the first time, when there's an App but nothing new on main.
+  # For the first time, when there's an App but nothing new on main. After a push to a release branch,
+  # release-branch.yml starts it too.
   workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch to release from, such as release/0.1
+        default: main
 
 permissions: {}
 
@@ -48,14 +53,14 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
-      # The newest main, also when this job had to wait.
+      # The newest commit of main or the release branch, also when this job had to wait.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ inputs.branch || 'main' }}
           fetch-depth: 0
           persist-credentials: false
       # The release before the next one. Dependabot updates it.
-      - uses: hemocyte/birgus@901329f09018b79c5fab6bb3f5433ad86eb44413 # v0.1.0
+      - uses: hemocyte/birgus@4ec698390accba01bf62c0f5bbc9781de7e99012 # v0.2.0
         id: birgus
         with:
           command: release
@@ -79,7 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The commit of the release. main may have newer ones.
+          # The commit of the release. The branch may have newer ones.
           ref: refs/tags/${{ needs.birgus.outputs.tag }}
           persist-credentials: false
       - uses: hemocyte/.github/actions/setup-blood@a4e21d9310dcd256d2c93462d1ff80624b07d4cf # v0.1.0
@@ -104,7 +109,7 @@ jobs:
       attestations: write # to store them
     env:
       TAG: ${{ needs.birgus.outputs.tag }}
-      # Not for a prerelease.
+      # Not for a prerelease, or a patch of an old version.
       LATEST: ${{ fromJSON(needs.birgus.outputs.releases)[0].latest }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

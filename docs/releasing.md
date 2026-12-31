@@ -15,6 +15,22 @@ doesn't need issues.
 
 `build/birgus preview` shows the next release on your own computer, after `scripts/build`.
 
+## A patch of an older version
+
+This makes 0.1.1 while `main` is at 0.2.0 or a prerelease of it. [The plan](plan.md#release-branches) has the rules.
+
+1. Make the branch at the tag of the last stable release of 0.1.x, if it isn't there yet. Only the maintainer can:
+   `git push origin 'v0.1.0^{commit}:refs/heads/release/0.1'`
+2. Merge the fix to `main`. Then cherry-pick it in a pull request to `release/0.1`, with the same title.
+3. Birgus opens a release pull request to `release/0.1`. Merge it when you want to release.
+
+[release-branch.yml](../.github/workflows/release-branch.yml) on the branch starts [release.yml](../.github/workflows/release.yml)
+on `main` after each push. An older tag doesn't have that workflow, and its CI has a Birgus that doesn't know release
+branches. So a branch from such a tag first needs a pull request that brings `release-branch.yml` and the
+commit of Birgus in `ci.yml` from `main`.
+
+You can also start it yourself: `gh workflow run release.yml --field branch=release/0.1`
+
 ## Which Birgus makes the release
 
 Each version is released by the one before it, which [release.yml](../.github/workflows/release.yml) names by its
@@ -30,6 +46,8 @@ commit. Dependabot updates that commit after a release. 0.1.0 had none before it
 - **After the tag exists, and the code is wrong**, delete the draft release and fix it in a pull request. The
   fix gets the next patch version, because the tag has to stay. Don't start the old run again after you deleted
   the draft, and don't start the workflow by hand either. Both make the draft again.
+- **For a release branch**, starting the workflow by hand only makes a missing draft if nothing was merged after the
+  release pull request. Otherwise, start the old run again.
 
 ## Where the version is
 

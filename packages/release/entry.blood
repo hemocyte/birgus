@@ -9,9 +9,11 @@ pub fn write_entry(types: [CommitType], unit: Unit, release: Release, link: str,
     let out = "## ${heading} (${date})\n${hidden_comment(release.read)}\n"
     for section in sections_of(types) {
         let lines = [write_item(item, link) for item in release.items if item.section == section]
+        if section == DEPENDENCIES {
+            for update in release.updates { lines.push("* Update ${update.name} to ${update.version}") }
+        }
         push_section(mut out, section, lines)
     }
-    push_section(mut out, "Dependencies", ["* Update ${update.name} to ${update.version}" for update in release.updates])
     if release.items.is_empty() && release.updates.is_empty() {
         let last = if release.version.is_stable() { release.previous_stable.clone() } else { release.previous.clone() }
         let line = if last is .Some(version) { "No changes since ${version}." } else { "First release." }
@@ -20,12 +22,13 @@ pub fn write_entry(types: [CommitType], unit: Unit, release: Release, link: str,
     out
 }
 
-/// The sections in their order. Breaking changes come first, and then the types in theirs.
+/// The sections in their order: breaking changes, the ones of the types, and the dependencies.
 priv fn sections_of(types: [CommitType]) -> Vec<str> {
     let out: Vec<str> = [BREAKING.clone()]
     for one in types {
-        if !one.section.is_empty() && !out.contains(one.section) { out.push(one.section.clone()) }
+        if !one.section.is_empty() && one.section != DEPENDENCIES && !out.contains(one.section) { out.push(one.section.clone()) }
     }
+    out.push(DEPENDENCIES.clone())
     out
 }
 
@@ -44,7 +47,7 @@ pub fn add_entry(changelog: str, entry: str) -> str {
 
 priv fn push_section(mut out: str, name: str, lines: Vec<str>) {
     if lines.is_empty() { return }
-    out.push("\n### ${name}\n\n${std.text.join(lines, "\n").trim()}\n")
+    out.push("\n### ${escape_line(name)}\n\n${std.text.join(lines, "\n").trim()}\n")
 }
 
 priv fn write_item(item: Item, link: str) -> str {

@@ -84,6 +84,25 @@ test "the key of next" {
     assert Unit { name: "a.b" }.next_key() == "packages.\"a.b\".next"
 }
 
+test "the types of titles" {
+    assert read_config("")?.types == built_in_types()
+    assert read_config("[types]")?.types == built_in_types()
+    let types = read_config("[types]\ndeps-dev = { release = 'patch', section = 'Dependencies' }\nfeat = { section = 'New' }\ndocs = { section = 'Guides' }\nperf = { release = 'none' }\ni18n = {}")?.types
+    // `feat`, `fix` and `perf` keep their place, and the others are in the order of the file.
+    assert types[..3] == [
+        CommitType { name: "feat", step: .Minor, section: "New" },
+        CommitType { name: "fix", step: .Patch, section: "Bug Fixes" },
+        CommitType { name: "perf", section: "Performance Improvements" },
+    ]
+    assert types.len() == 13
+    assert types[10..] == [
+        CommitType { name: "deps-dev", step: .Patch, section: "Dependencies" },
+        CommitType { name: "docs", section: "Guides" },
+        CommitType { name: "i18n" },
+    ]
+    assert read_config("${SEVERAL}[types]\nwip = {}")?.types.len() == 12
+}
+
 test "it names the mistake" {
     let one = "[packages.a]\npaths = ['a/x']\n"
     let two = "[packages.a]\npaths = ['a/x']\n[packages.b]\npaths = ['b/x']\n"
@@ -122,6 +141,23 @@ test "it names the mistake" {
         ("[packages.a]\ndraft = true", "goes above the packages"),
         ("[packages.a]\nlatest = 1", "`packages.a.latest` has to be true or false"),
         ("[packages.a]\npath = ['a']", "no key `packages.a.path`"),
+        ("types = 1", "`types` has to be a table"),
+        ("[types]\ndocs = 1", "`types.docs` has to be a table"),
+        ("[types]\ndraft = true", "`types.draft` has to be a table"),
+        ("[types]\nchore = { section = 'Chores' }", "`types.chore` can't be changed, because Birgus uses it"),
+        ("[types]\nrevert = {}", "`types.revert` can't be changed, because reverts have rules"),
+        ("[types]\nDeps = {}", "a type can't be called `Deps`"),
+        ("[types]\n1st = {}", "a type can't be called `1st`"),
+        ("[types]\n'a b' = {}", "a type can't be called `a b`"),
+        ("[types]\n'' = {}", "a type can't be called ``"),
+        ("[types]\ndocs = { releases = 'patch' }", "no key `types.docs.releases`"),
+        ("[types]\ndocs = { release = 'patch' }", "`types.docs.section` has to be the title of a section, because `docs` makes a release"),
+        ("[types]\ndocs = { release = 'major', section = 'Docs' }", "`types.docs.release` has to be \"minor\", \"patch\" or \"none\""),
+        ("[types]\ndocs = { section = '' }", "more than an empty text"),
+        ("[types]\ndocs = { section = ' Docs' }", "one line without spaces"),
+        ("[types]\ndocs = { section = \"a\\n## 9.9.9\" }", "one line without spaces"),
+        ("[types]\ndocs = { section = '⚠ BREAKING CHANGES' }", "that section is for titles with a `!`"),
+        ("[packages.a]\ntypes = {}", "`types` goes above the packages"),
         ("changelog = 'a'\n${one}", "no key `changelog` above the packages"),
         ("pull_requests = 'one'\n${one}", "\"single\" or \"separate\""),
         ("[packages.a]\npaths = ['a']\n[packages.b]\npaths = ['b']", "the same changelog, CHANGELOG.md"),

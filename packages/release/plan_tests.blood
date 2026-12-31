@@ -407,3 +407,68 @@ test "a dependency that was released just before the first release changes the f
     assert told(read_config(separate(TWO))?, repository) == ""
     assert told(read_config(separate(NAMED))?, repository) == "cli 0.1.1: core 0.1.1"
 }
+
+priv const TYPES: str = """
+[types]
+security = { release = 'patch', section = 'Security' }
+api = { release = 'minor', section = 'API' }
+docs = { section = 'Documentation' }
+wip = {}
+"""
+
+test "types of the repository" {
+    let start = "feat: a\ntag v0.3.1\n"
+    assert next(TYPES, "security: a") == "0.1.0: Security a"
+    assert next(TYPES, "${start}security: b\nwip: c") == "0.3.2: Security b"
+    assert next(TYPES, "${start}security: b\napi: c\nfix: d") == "0.4.0: Security b; API c; fix d"
+    assert next(TYPES, "${start}wip!: b") == "0.4.0: breaking b"
+    assert next(TYPES, "feat: a\ntag v1.2.3\napi: b") == "1.3.0: API b"
+    assert next(TYPES, "feat: a\ntag v1.2.3\nsecurity!: b") == "2.0.0: breaking b"
+    assert next("prerelease = 'beta'\n${TYPES}", "${start}security: b") == "0.3.2-beta.1: Security b"
+    assert next("[types]\nfix = { release = 'minor' }\nperf = { release = 'none' }", "${start}perf: b\nfix: c") == "0.4.0: perf b; fix c"
+}
+
+test "a type that's only listed waits for a release" {
+    assert next(TYPES, "feat: a\ntag v1.0.0\ndocs: b") == ""
+    assert next(TYPES, "feat: a\ntag v1.0.0\ndocs: b\nfix: c\ndocs: d") == "1.0.1: Documentation b; fix c; Documentation d"
+    let beta = "feat: a\ntag v1.0.0\nfix: b\ntag v1.0.1-beta.1\ndocs: c"
+    assert next("prerelease = 'beta'\n${TYPES}", beta) == ""
+    assert next(TYPES, beta) == "1.0.1: fix b; Documentation c"
+}
+
+test "reverts of types of the repository" {
+    let start = "security: old\ndocs(cli): older\nwip: oldest\ntag v1.0.0\n"
+    assert next(TYPES, "${start}api: a (#2)\nrevert: api: a (#2) (#3)") == ""
+    assert next(TYPES, "${start}revert: security: old") == "1.0.1: fix revert \"old\""
+    assert next(TYPES, "${start}revert: security!: old") == "1.0.1: fix revert \"old\""
+    assert next(TYPES, "${start}revert: wip: oldest") == ""
+    // The revert of a change that was only listed is only listed too, also twice.
+    assert next(TYPES, "${start}revert: docs(cli): older") == ""
+    assert next(TYPES, "${start}fix: b\nrevert: docs(cli): older") == "1.0.1: fix b; Documentation revert \"older\""
+    assert next(TYPES, "${start}docs: b\nrevert: docs: b\nfix: c") == "1.0.1: fix c"
+    let twice = "docs: a\nrevert: docs: a\ntag v1.0.0\nrevert: revert: docs: a\nfix: b"
+    assert next(TYPES, twice) == "1.0.1: Documentation revert \"revert \"a\"\"; fix b"
+    assert next("[types]\nfix = { section = 'Fixed' }", "feat: a\ntag v1.0.0\nrevert: feat: a") == "1.0.1: Fixed revert \"a\""
+}
+
+test "a title from before its type, and one from after" {
+    let lines = "security: old\ntag v1.0.0\nsecurity: a\nrevert: security: old"
+    // What's released stays as it is, and the rest is read with the types of today.
+    assert next(TYPES, lines) == "1.0.1: Security a; fix revert \"old\""
+    assert next("", lines) == ""
+    let plan = make_plan(read_config("")?, history(lines))?
+    assert [unread.subject.clone() for unread in plan[0].unread] == ["security: a", "revert: security: old"]
+}
+
+test "a release doesn't cause the next one" {
+    let repository = history("feat: a\nsecurity: b\nchore: release 0.1.0\ntag v0.1.0")
+    repository.changelogs = ["## 0.1.0 (2027-01-04)\n<!-- birgus: c2 -->\n"]
+    assert told(read_config(TYPES)?, repository) == ""
+}
+
+test "a title of a type of the repository in a note" {
+    let repository = history("chore: a\ntag v1.0.0\nchore: b | b +.changes/b.md")
+    repository.notes = [note(".changes/b.md", "security: check signatures\n\nMore.")]
+    assert told(read_config(TYPES)?, repository) == "1.0.1: Security check signatures"
+    assert told(read_config("")?, repository) == ""
+}

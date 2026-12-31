@@ -104,3 +104,13 @@ test "one empty line between a note and the next section" {
     repository.notes = [note(".changes/a.md", "More.")]
     assert entry("", repository, "")?.ends_with("* a (c1)\n\n  More.\n\n### Bug Fixes\n\n* b (c2)\n")
 }
+
+test "the sections of types" {
+    let types = "\n[types]\nsecurity = { release = 'patch', section = 'Security' }\ndeps = { release = 'patch', section = 'Dependencies' }\ndocs = { section = 'Guides & <more>' }\nux = { section = 'Features' }\n"
+    let lines = "deps: a\ndocs: b\nsecurity: c\nperf: d\nux: e\nfix: f\nfeat: g"
+    let out = entry(types, history(lines), "")?
+    assert out.ends_with("### Features\n\n* e (c5)\n* g (c7)\n\n### Bug Fixes\n\n* f (c6)\n\n### Performance Improvements\n\n* d (c4)\n\n### Security\n\n* c (c3)\n\n### Guides & &lt;more>\n\n* b (c2)\n\n### Dependencies\n\n* a (c1)\n")
+    // The new versions of packages come after the changes in the same section.
+    let both = entry("${TWO}${types}", history("${RELEASED}fix: b | core/b\ndeps: c | cli/c"), "")?
+    assert both.ends_with("\n\n### Dependencies\n\n* c (c3)\n* Update core to 1.0.1\n")
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Downloads a released program into a folder, and checks where it comes from. action.yml uses it for Birgus.
+#
+#     scripts/download <owner/name> <version> <commit> <folder>
+#
+# The commit is the one that the release has to belong to. `gh` needs a token that can read public repositories.
+set -euo pipefail
+repository=$1 version=$2 commit=$3 folder=$4
+name=${repository#*/}
+fail() { echo "::error::$1"; exit 1; }
+
+case "$(uname -sm)" in
+  "Linux x86_64") platform=linux-x64 ;;
+  "Linux aarch64") platform=linux-arm64 ;;
+  "Darwin arm64") platform=macos-arm64 ;;
+  *) fail "there are no releases of $name for $(uname -sm)" ;;
+esac
+
+# Nobody can move the tag of a release, so it says which commit the release is for.
+released=$(gh api "repos/$repository/commits/v$version" --jq .sha) || fail "$repository has no release $version"
+[ "$released" = "$commit" ] || fail "$commit isn't a release of $name. Version $version is $released"
+
+archive=$name-$version-$platform.tar.gz
+mkdir -p "$folder"
+gh release download "v$version" --repo "$repository" --pattern "$archive" --dir "$folder"
+gh attestation verify "$folder/$archive" --repo "$repository" --source-ref refs/heads/main \
+  --signer-workflow "$repository/.github/workflows/release.yml" --deny-self-hosted-runners
+tar -xzf "$folder/$archive" -C "$folder" --strip-components 1

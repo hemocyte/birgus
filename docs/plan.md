@@ -237,7 +237,7 @@ There's no manifest and there are no labels. The tags and the changelog, with it
 | Somebody edits the release branch | The next update overwrites it. Use a note instead |
 | Two pushes at the same time | The Birgus jobs wait for each other |
 
-"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases.
+"Running it again" means that you start the failed run again, or start the workflow by hand. The next push to `main` also makes missing tags, with their releases. After you delete a draft on purpose, don't start any run again, because that also makes the draft again.
 
 If GitHub refuses to make a tag, Birgus stops and says which tag to make on which commit. After you've made it, running it again makes the release.
 
@@ -267,15 +267,21 @@ release:
   outputs:
     tag: ${{ steps.birgus.outputs.tag }}
   steps:
-    # The App's token and the checkout come first.
+    # The App's token comes first.
+    - uses: actions/checkout@<commit>
+      with: { ref: main, fetch-depth: 0, persist-credentials: false }
     - uses: hemocyte/birgus@<commit> # v0.1.0
       id: birgus
       with: { command: release, token: "${{ steps.app.outputs.token }}" }
 ```
 
-Without `queue: max`, GitHub cancels a waiting job when another one arrives. Today the whole workflow waits, so a release that's stuck on a Mac also stops the updates of the release pull request. Here only the Birgus job waits.
+`ref: main` gets the newest `main`, also when the job had to wait for another one. Without `queue: max`, GitHub cancels a waiting job when another one arrives. Today the whole workflow waits, so a release that's stuck on a Mac also stops the updates of the release pull request. Here only the Birgus job waits.
 
-In the action, `release` also runs `pr` afterwards. The outputs are:
+The App needs to write contents and pull requests, and nothing else. It doesn't need issues or workflows. If you log in without a key, the job also needs `id-token: write`, and `contents: read` for the checkout.
+
+When a release pull request gets a new title and new files, CI starts twice. With a `concurrency` group that cancels older runs, only the last one runs to the end. Until then, GitHub shows the pull request as failed.
+
+In the action, `release` also runs `pr` afterwards. With `program`, the action runs a Birgus that you built yourself, instead of a release. Build it in another job, without the App's token. The outputs are:
 
 - `tag`, for a repository with one version. The build jobs can use it as they do now.
 - `releases`, a JSON list with the package, version, tag, `prerelease` and `latest`, for a job matrix.
@@ -288,7 +294,7 @@ GitHub can't mark a draft as "Latest", so the publish job passes that on: `gh re
 
 - The job with the App's token runs only Birgus, never code from the repository.
 - Birgus uses `gh` and `git` for everything on the network. Blood's own TLS isn't audited yet.
-- The action downloads a finished program. It checks that the release belongs to the commit you pinned, and that our release workflow built the program.
+- The action downloads a finished program. It checks that the tag of the release is on the commit you pinned, and that our release workflow built the program on `main`.
 - Titles reach Birgus through environment variables, never as part of a shell command.
 - In changelogs, Birgus escapes HTML and `@names`, so a title can't notify strangers. Code between backticks stays as it is. If it isn't clear what GitHub will see as code, Birgus escapes that too.
 - Birgus doesn't follow symbolic links. On the computer it runs on, it only writes the summary and the outputs of the workflow run, and the tags that it made. It never writes a file of the repository.
@@ -306,7 +312,6 @@ Limulus, Pagurus, Vein and the template all use `check-title` and `release-pleas
 No repository needs `since`, because all but the template have a release. A project made from the template starts with one commit.
 
 **`hemocyte/.github`**
-- First, before a repository with several packages uses Birgus: add `refs/tags/*-v*` to the tag rules in `scripts/settings`, because they only protect `v*` today.
 - Give it its own `birgus.toml`, and use Birgus in its `release.yml` and in the `title` job of `ci.yml`. The tests for titles move to Birgus.
 - Last, when nothing uses them: remove `actions/check-title` and `actions/release-please`, with `find-draft`, and take release-please off the allowed actions in `scripts/settings`.
 - Keep `setup-blood`, `restart-run` and `scripts/settings`.
@@ -319,11 +324,11 @@ No repository needs `since`, because all but the template have a release. A proj
 3. **Birgus releases itself.** The repository starts from the template, which releases with release-please. Its release workflow stays off until Birgus can do it. The first version is built from source. After that, each version is released by the one before it.
 4. **The other repositories switch**, one pull request each: `.github` for its own releases, then Limulus, Pagurus, Vein and the template. At the end, one more pull request removes the old actions from `.github`.
 
-Step 2 also has to answer these, because they can't be tested locally:
+Step 2 answered these in `hemocyte/birgus-test`, because they can't be tested locally:
 
-- **Can the App tag an older commit if a workflow file has changed since?** GitHub's documentation says that making a release can need the "Workflows" permission then. If tags need it too, Birgus will stop and tell you which tag to make.
-- **Does GitHub sign the release commit, and does it start CI?**
-- **Can the action verify its program with a read-only token?**
+- **Can the App tag an older commit if a workflow file has changed since?** Yes, without the "Workflows" right. The App can also make the release and move the release branch, and the workflow's own token can publish. GitHub's documentation says that making a release can need that right. Birgus makes the tag first, and doesn't name a commit when it makes the release.
+- **Does GitHub sign the release commit, and does it start CI?** Yes, both.
+- **Can the action verify its program with a read-only token?** Yes. A job with only `contents: read` downloaded Limulus 0.1.3 with the script of the action, and checked its attestation. Birgus itself has no release yet, so step 3 has to try the action without `program`.
 
 ## Size and time
 

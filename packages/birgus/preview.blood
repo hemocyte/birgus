@@ -9,7 +9,7 @@ priv fn preview(loaded: Loaded) -> str fails { release.Problem } {
         out.push("${release.pull_request_title(config, plan, packages)}\n")
         for outlook in plan {
             if packages.contains(outlook.package) && outlook.release is .Some(release) {
-                out.push(show_release(config.packages[outlook.package], release, loaded))
+                out.push(show_release(config, config.packages[outlook.package], release, loaded))
             }
         }
         for change in release.release_changes(config, loaded.repository, plan, packages, loaded.files, loaded.link, loaded.date)? {
@@ -31,8 +31,8 @@ priv fn preview(loaded: Loaded) -> str fails { release.Problem } {
     plain(std.text.join(out, "\n"))
 }
 
-priv fn show_release(unit: release.Unit, next: release.Release, loaded: Loaded) -> str {
-    let out = "The tag is ${next.tag}. ${unit.changelog} gets this entry:\n\n${release.write_entry(unit, next, loaded.link, loaded.date)}"
+priv fn show_release(config: release.Config, unit: release.Unit, next: release.Release, loaded: Loaded) -> str {
+    let out = "The tag is ${next.tag}. ${unit.changelog} gets this entry:\n\n${release.write_entry(config.types, unit, next, loaded.link, loaded.date)}"
     for name in next.behind {
         out.push("\n${name} has changes that aren't released yet. If ${unit.name} needs them, release ${name} first.\n")
     }

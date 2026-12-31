@@ -1,7 +1,33 @@
 /// Titles of pull requests, which are conventional commits such as `fix(cli): accept long paths`.
 namespace release
 
-pub const TYPES: [str; 11] = ["feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert", "style"]
+/// What the first word of a title can be, and what it means.
+@derive(Eq, Show)
+pub struct CommitType {
+    pub name: str
+    /// What it does to the version. For `revert` that depends on the original.
+    pub step: Step = .Stay
+    /// The title of its section in the changelog, or empty if it isn't listed.
+    pub section: str = ""
+}
+
+/// The types that every repository has.
+pub fn built_in_types() -> Vec<CommitType> {
+    let out = [
+        CommitType { name: "feat", step: .Minor, section: "Features" },
+        CommitType { name: "fix", step: .Patch, section: "Bug Fixes" },
+        CommitType { name: "perf", step: .Patch, section: "Performance Improvements" },
+    ]
+    for name in ["refactor", "docs", "test", "build", "ci", "chore", "revert", "style"] { out.push(CommitType { name: name.clone() }) }
+    out
+}
+
+pub fn find_type(types: [CommitType], name: str) -> Option<CommitType> {
+    for one in types {
+        if one.name == name { return .Some(one.clone()) }
+    }
+    .None
+}
 
 @derive(Eq, Show)
 pub struct Title {
@@ -17,11 +43,11 @@ priv const SCOPE: Option<regex.Matcher> =
 
 /// Reads a title, or nothing if it doesn't follow the rules: one of the types, maybe a scope, maybe `!`, a colon, and
 /// one space before the text.
-pub fn read_title(title: str) -> Option<Title> {
+pub fn read_title(types: [CommitType], title: str) -> Option<Title> {
     let at = 0
     while at < title.len() && std.text.is_ascii_alpha(title.byte(at)) { at = at + 1 }
     let kind = title[..at].clone()
-    if !is_type(kind) { return .None }
+    if find_type(types, kind).is_none() { return .None }
     let scope = ""
     if at < title.len() && title.byte(at) == '(' {
         let close = title.find_from(")", at) catch { std.NotFound {} => return .None }
@@ -38,20 +64,18 @@ pub fn read_title(title: str) -> Option<Title> {
 }
 
 /// What a title does to the version.
-pub fn Title.step(title: Title) -> Step {
+pub fn Title.step(title: Title, types: [CommitType]) -> Step {
     if title.breaking { return .Major }
-    match title.kind {
-        "feat" => .Minor
-        "fix" | "perf" => .Patch
-        "revert" => if title.reverted() is .Some(original) && original.step() != .Stay { .Patch } else { .Stay }
-        _ => .Stay
+    if title.kind == "revert" {
+        return if title.reverted(types) is .Some(original) && original.step(types) != .Stay { .Patch } else { .Stay }
     }
+    if find_type(types, title.kind) is .Some(found) { found.step } else { .Stay }
 }
 
 /// The title that a `revert: ` takes back.
-pub fn Title.reverted(title: Title) -> Option<Title> {
+pub fn Title.reverted(title: Title, types: [CommitType]) -> Option<Title> {
     if title.kind != "revert" { return .None }
-    read_title(split_number(title.text).title)
+    read_title(types, split_number(title.text).title)
 }
 
 /// The first line of a commit on `main`: the title, and the number of its pull request if it has one.
@@ -70,13 +94,6 @@ pub fn split_number(line: str) -> Numbered {
     let number = line[start..line.len() - 1]
     if number.is_empty() || !line[..start].ends_with(" (#") { return whole }
     Numbered { title: line[..start - 3].clone(), number: number.clone() }
-}
-
-priv fn is_type(text: str) -> bool {
-    for kind in TYPES {
-        if kind == text { return true }
-    }
-    false
 }
 
 priv fn is_scope(text: str) -> bool { if SCOPE is .Some(scope) { scope.matches(text) } else { false } }

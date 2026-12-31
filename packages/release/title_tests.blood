@@ -3,37 +3,37 @@ namespace release
 // The titles that the tests of hemocyte/.github have.
 test "good titles" {
     for title in ["fix: a", "feat!: drop b", "ci(release): c", "build(deps/x.y-z)!: d", "fix: `a` $(b)"] {
-        assert read_title(title) is .Some(_)
+        assert read_title(built_in_types(), title) is .Some(_)
     }
 }
 
 test "bad titles" {
     for title in ["", "Fix: a", "fix a", "fix:a", "fix: ", "fix:  a", "feature: a", "fix(): a", "fix: a\nb", " fix: a"] {
-        assert read_title(title) is .None
+        assert read_title(built_in_types(), title) is .None
     }
 }
 
 // Python's regular expressions decide what a letter and a space is, because `check-title` is written in it.
 test "letters and spaces are the ones of Python" {
-    for title in ["fix(é): a", "fix(²٣ⅷ中_): a", "fix: a\rb", "fix: \u{200b}"] { assert read_title(title) is .Some(_) }
+    for title in ["fix(é): a", "fix(²٣ⅷ中_): a", "fix: a\rb", "fix: \u{200b}"] { assert read_title(built_in_types(), title) is .Some(_) }
     for title in ["fix(e\u{301}): a", "fix(\u{345}): a", "fix(\u{24b6}): a", "fix: \u{1c}", "fix: \u{3000}a"] {
-        assert read_title(title) is .None
+        assert read_title(built_in_types(), title) is .None
     }
 }
 
 test "the parts of a title" {
-    assert read_title("build(deps/x.y-z)!: d: e") == .Some(Title { kind: "build", scope: "deps/x.y-z", breaking: true, text: "d: e" })
-    assert read_title("fix: a") == .Some(Title { kind: "fix", scope: "", breaking: false, text: "a" })
+    assert read_title(built_in_types(), "build(deps/x.y-z)!: d: e") == .Some(Title { kind: "build", scope: "deps/x.y-z", breaking: true, text: "d: e" })
+    assert read_title(built_in_types(), "fix: a") == .Some(Title { kind: "fix", scope: "", breaking: false, text: "a" })
 }
 
 test "more titles that are wrong" {
     for title in ["fix(a b): c", "fix(a)(b): c", "fix(a: b", "fix!!: a", "fix!(a): b", "fix (a): b", "fix", "fix:", "fix: a\n",
         "fix:\ta", "fix: \u{a0}a"] {
-        assert read_title(title) is .None
+        assert read_title(built_in_types(), title) is .None
     }
 }
 
-priv fn step(title: str) -> Step { if read_title(title) is .Some(read) { read.step() } else { .Stay } }
+priv fn step(title: str) -> Step { if read_title(built_in_types(), title) is .Some(read) { read.step(built_in_types()) } else { .Stay } }
 
 test "what a title does to the version" {
     assert step("feat: a") == .Minor

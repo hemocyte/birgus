@@ -7,6 +7,8 @@ pub struct Config {
     pub separate: bool = false
     /// Whether the packages have names. Without `[packages]` there's one, and its name is empty.
     pub named: bool = false
+    /// What a title can start with, in the order of the changelog.
+    pub types: Vec<CommitType> = built_in_types()
     /// In the order of the file.
     pub packages: Vec<Unit> = []
 }

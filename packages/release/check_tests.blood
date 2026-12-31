@@ -136,8 +136,8 @@ test "notes" {
 }
 
 test "a title that's wrong" {
-    assert check_title("fix: a") is .None
-    if check_title("Fix a") is .Some(problem) { assert problem.text.starts_with("the title `Fix a` isn't a conventional commit.") } else { assert false }
+    assert check_title(built_in_types(), "fix: a") is .None
+    if check_title(built_in_types(), "Fix a") is .Some(problem) { assert problem.text.starts_with("the title `Fix a` isn't a conventional commit.") } else { assert false }
 }
 
 priv fn naming(text: str, lines: str, changelogs: [str], branch: str) -> str fails { Problem } {

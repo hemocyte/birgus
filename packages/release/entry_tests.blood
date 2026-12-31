@@ -7,7 +7,7 @@ priv fn entry(config: str, repository: Repository, link: str) -> str fails { Pro
     let plan = make_plan(read, repository)?
     let out: Vec<str> = []
     for outlook in plan {
-        if outlook.release is .Some(release) { out.push(write_entry(read.packages[outlook.package], release, link, "2027-01-04")) }
+        if outlook.release is .Some(release) { out.push(write_entry(read.types, read.packages[outlook.package], release, link, "2027-01-04")) }
     }
     std.text.join(out, "---\n")
 }

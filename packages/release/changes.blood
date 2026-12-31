@@ -18,18 +18,14 @@ pub struct Note {
     pub text: str
 }
 
-@derive(Copy, Eq, Show)
-pub enum Section {
-    Breaking
-    Features
-    Fixes
-    Performance
-}
+/// The section for breaking changes, whichever type they have.
+pub const BREAKING: str = "⚠ BREAKING CHANGES"
 
 /// A line of the changelog. The texts are as people wrote them.
 @derive(Eq, Show)
 pub struct Item {
-    pub section: Section
+    /// The title of its section.
+    pub section: str
     pub scope: str
     pub text: str
     pub number: str
@@ -86,7 +82,7 @@ pub fn place_notes(config: Config, commits: [Commit], notes: [Note]) -> Vec<Plac
         let .Some(only) = note_package(config, note.path)? else { continue }
         let text = note.text.trim()
         let end = text.find("\n") catch { std.NotFound {} => text.len() }
-        let title = read_title(text[..end].trim())
+        let title = read_title(config.types, text[..end].trim())
         let body = if title.is_some() { text[end..].trim() } else { text.clone() }
         out.push(PlacedNote { path: note.path.clone(), only, commit: added.lookup(note.path), title, body })
     }
@@ -128,7 +124,7 @@ pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [Pla
     for i in from..commits.len() {
         if !counts_for(config, package, commits[i]) { continue }
         let line = split_number(commits[i].subject)
-        let title = read_title(line.title)
+        let title = read_title(config.types, line.title)
         let names: Vec<str> = [line.title.clone()]
         let texts: Vec<str> = []
         // A title in the package's own folder wins over one for all packages.
@@ -148,7 +144,7 @@ pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [Pla
             continue
         }
         if found { names.push(show_title(read)) }
-        if read.kind == "revert" && read.reverted().is_none() {
+        if read.kind == "revert" && read.reverted(config.types).is_none() {
             unread.push(Unread { commit: commits[i].hash.clone(), subject: commits[i].subject.clone() })
         }
         let note = std.text.join(texts, "\n\n")
@@ -163,12 +159,12 @@ pub fn read_changes(config: Config, package: u64, commits: [Commit], notes: [Pla
     for pull in pulls {
         // A revert of something in the same list leaves no trace, and neither does what it reverts.
         if !pull.counts || pull.reverts.is_some() { continue }
-        let .Some(section) = section_of(pull.title) else { continue }
-        step = step.larger(pull.title.step())
+        let .Some(section) = section_of(config.types, pull.title) else { continue }
+        step = step.larger(pull.title.step(config.types))
         items.push(Item {
             section,
-            scope: scope_of(pull.title),
-            text: describe(pull.title),
+            scope: scope_of(config.types, pull.title),
+            text: describe(config.types, pull.title),
             number: pull.number.clone(),
             commit: commits[pull.commit].hash.clone(),
             note: pull.note.clone(),
@@ -204,23 +200,21 @@ priv fn set_counts(mut pulls: Vec<Pull>, at: u64, counts: bool) {
     }
 }
 
-priv fn section_of(title: Title) -> Option<Section> {
-    if title.breaking { return .Some(.Breaking) }
-    if title.step() == .Stay { return .None }
-    match title.kind {
-        "feat" => .Some(.Features)
-        "perf" => .Some(.Performance)
-        _ => .Some(.Fixes)
-    }
+/// The section that a title is listed in. The revert of a change that made a release is a fix.
+priv fn section_of(types: [CommitType], title: Title) -> Option<str> {
+    if title.breaking { return .Some(BREAKING.clone()) }
+    if title.step(types) == .Stay { return .None }
+    let name = if title.kind == "revert" { "fix" } else { title.kind.clone() }
+    if find_type(types, name) is .Some(found) { .Some(found.section.clone()) } else { .None }
 }
 
 /// The text for the changelog. For a revert that's `revert "check folders"`.
-priv fn describe(title: Title) -> str {
-    if title.reverted() is .Some(original) { "revert \"${describe(original)}\"" } else { title.text.clone() }
+priv fn describe(types: [CommitType], title: Title) -> str {
+    if title.reverted(types) is .Some(original) { "revert \"${describe(types, original)}\"" } else { title.text.clone() }
 }
 
-priv fn scope_of(title: Title) -> str {
-    if title.scope.is_empty() && title.reverted() is .Some(original) { scope_of(original) } else { title.scope.clone() }
+priv fn scope_of(types: [CommitType], title: Title) -> str {
+    if title.scope.is_empty() && title.reverted(types) is .Some(original) { scope_of(types, original) } else { title.scope.clone() }
 }
 
 priv fn show_title(title: Title) -> str {

@@ -16,7 +16,7 @@ stable = true
 
 [[files]]
 path = "docs/site/install.mdx"
-text = ["version={version}", "--version {version}"]
+text = "version={version}"
 stable = true
 
 [[files]]

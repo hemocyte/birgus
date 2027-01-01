@@ -10,7 +10,6 @@ priv const HELP: str = "usage: birgus <command>
   preview    print the next versions and changelogs, and change nothing
   release    make the missing tags and releases, on main or a release branch
   pr         open, update or close the release pull requests, on main or a release branch
-  update     replace this program with the newest version. `update --check` only says whether there is one
   --version  print the version of Birgus
   --help     print this
 "
@@ -25,22 +24,10 @@ priv struct Answer {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        if update.requested(std.os.args()) is .Some(request) { return update_birgus(request)? }
         let said = answer(std.os.args(), ".")
         if said.status == 0 { std.sys.Stdio.write_out(said.text)? } else { std.sys.Stdio.write_err_bytes(said.text)? }
         said.status
     }
-}
-
-priv fn update_birgus(request: update.Request) -> u8
-    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
-    fails { std.sys.IoError }
-{
-    let program = update.Program { name: "Birgus", command: "birgus", repository: "hemocyte/birgus", version: VERSION }
-    let said = update.answer(program, request)
-    std.sys.Stdio.write_err_bytes(said.problem)?
-    std.sys.Stdio.write_out(said.text)?
-    said.status
 }
 
 /// Runs a command for the repository that a folder is in.

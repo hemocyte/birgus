@@ -24,7 +24,6 @@ You need Linux on x86-64 or arm64, or a Mac with Apple silicon, and these:
 | `scripts/replay` | Replays the old releases of Limulus and Pagurus, and compares them |
 | `scripts/simulate` | Runs `birgus pr` and `birgus release` against a GitHub that the script plays itself, and tries what can go wrong |
 | `scripts/test-docs` | Compares the documentation with the program, and runs its examples |
-| `scripts/test-install` | Tries `docs/site/install.sh` and `birgus update` with a made-up release |
 | `scripts/package` | Packs the program for a release, in `dist/` |
 
 ## Where things are

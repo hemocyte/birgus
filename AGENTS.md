@@ -11,7 +11,7 @@ build and test it, and where things are.
   under "What it is" or "Versions and changelogs" in the decisions.
 - Write Birgus from scratch. Never copy code from release-please, or from Limulus and Pagurus, which are under the GPL.
 
-<!-- hemocyte shared rules, version 0.4.0. Change them in hemocyte/.github, not here. -->
+<!-- hemocyte shared rules, version 0.5.0. Change them in hemocyte/.github, not here. -->
 ## Rules for every Hemocyte repository
 
 This repository's own rules win over these and over the `hemocyte-` skills, except that nothing allows you to

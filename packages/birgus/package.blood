@@ -1,7 +1,7 @@
 /// The program.
 Package {
     name: "birgus"
-    version: "0.2.1"
+    version: "0.3.0"
     entry: "birgus.main"
     caps: [.Env, .Fs, .Process, .Stdio]
     deps: [

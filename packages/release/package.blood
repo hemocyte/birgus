@@ -1,7 +1,7 @@
 /// What a release contains, worked out from plain data. It can't read files or run programs.
 Package {
     name: "release"
-    version: "0.2.1"
+    version: "0.3.0"
     caps: []
     deps: [
         Dep { name: "regex", source: .Blood, caps: [] }

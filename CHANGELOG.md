@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/hemocyte/birgus/compare/v0.2.1...v0.3.0) (2027-01-01)
+<!-- birgus: 32926d30b600041b3fbc1537ad314fa357a53eed -->
+
+### Features
+
+* add the command update and an install script ([#38](https://github.com/hemocyte/birgus/issues/38)) ([32926d3](https://github.com/hemocyte/birgus/commit/32926d30b600041b3fbc1537ad314fa357a53eed))
+
 ## [0.2.1](https://github.com/hemocyte/birgus/compare/v0.2.0...v0.2.1) (2026-12-31)
 <!-- birgus: 47efca59443c7c42876dbc04fdb47347aeb35f42 -->
 

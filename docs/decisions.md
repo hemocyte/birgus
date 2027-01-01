@@ -43,7 +43,9 @@ how it's built, and change together with the code.
 
 ## On GitHub
 
-- **Birgus uses `gh` and `git` for everything on the network.** Blood's own TLS isn't audited yet.
+- **Birgus uses `gh` and `git` for everything on the network.** Blood's own TLS isn't audited yet. Only `birgus update`
+  uses `curl`, because people without `gh` also have to be able to update. It comes from the package `update` of
+  [hemocyte/plasma](https://github.com/hemocyte/plasma), which the other programs share.
 - **The release commit is made through GitHub's API, in one step.** GitHub signs it, and it starts CI.
 - **The branch only changes if a file would be different**, not counting the date and the hidden comment. So a
   `docs` commit doesn't start the whole CI of the release pull request again. The same goes for its title and text.

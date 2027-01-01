@@ -9,6 +9,7 @@ blood lint
 blood test
 scripts/build
 scripts/test-docs
+scripts/test-install
 scripts/replay
 scripts/simulate
 scripts/package

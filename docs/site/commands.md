@@ -11,6 +11,7 @@ On your own computer, use `preview` and `check`. The [action](action.md) runs th
 | `birgus preview` | Prints the next versions, the changelogs and every line that would change. It changes nothing | your computer |
 | `birgus release` | Makes missing tags and releases | every push to `main` or a release branch |
 | `birgus pr` | Opens, updates or closes the release pull requests | the same, after `release` |
+| `birgus update` | Replaces the program with the [newest version](install.mdx#update-it). With `--check`, it only says whether there is one | your computer |
 | `birgus --version` | Prints the version of Birgus | your computer |
 | `birgus --help` | Prints the commands | your computer |
 
@@ -28,9 +29,12 @@ Otherwise an older run could bring back a release pull request that you merged a
 | 1 | Something is wrong in the repository, or GitHub refused something |
 | 2 | A mistake in the command line |
 
+`birgus update` ends with 0 if you have the newest version now, and with 2 if the update didn't work. `birgus
+update --check` ends with 0 if you have the newest version, 1 if there's a newer one, and 2 if it couldn't find out.
+
 ## What it needs
 
-All commands need Git. `release` and `pr` also need the [GitHub CLI](https://cli.github.com), and a token in
+All commands need Git, except for `update`, which needs `curl`. `release` and `pr` also need the [GitHub CLI](https://cli.github.com), and a token in
 `GH_TOKEN`.
 
 `birgus check` takes the title of the pull request from `BIRGUS_TITLE`. Without it, it checks everything else,
